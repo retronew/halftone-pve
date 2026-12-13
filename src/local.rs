@@ -361,6 +361,44 @@ impl Local {
 mod tests {
     use super::*;
     #[test]
+    fn samples_use_cached_inventory_and_keep_missing_devices_unknown() {
+        // Use Linux counters but supply the cache directly. Never spawn pvesh in tests.
+        let mut local = Local {
+            node: "test".into(),
+            ifaces: vec!["missing-test-interface".into()],
+            drives: vec!["missing-test-disk".into()],
+            sensors: vec![],
+            last: Instant::now(),
+            cpu: Cpu::new(),
+            net: Meters::new(),
+            disk: Meters::new(),
+            pve: true,
+            cache: Arc::new(Mutex::new(Cache {
+                inventory: Inventory {
+                    pools: vec![Pool::new("test-pool", Some((30., 100.)))],
+                    warning: "offline".into(),
+                    ..Inventory::default()
+                },
+                last: Some(Instant::now()),
+            })),
+        };
+        let first = local.sample().unwrap();
+        assert_eq!(first.cpu, None);
+        for sample in [first, local.sample().unwrap()] {
+            assert_eq!(sample.source, "LOCAL");
+            assert_eq!((sample.nic.as_str(), sample.drive.as_str()), ("N/A", "N/A"));
+            assert_eq!((sample.net, sample.disk), (None, None));
+            assert!(sample.inv.warning.starts_with("offline / stale "));
+            assert_eq!(sample.inv.pools.len(), 2);
+            assert_eq!(sample.inv.pools[0].name, "/ root");
+            assert_eq!(sample.inv.pools[1].ratio(), Some(0.3));
+        }
+        let cache = local.cache.lock().unwrap();
+        assert_eq!(cache.inventory.pools.len(), 1);
+        assert_eq!(cache.inventory.warning, "offline");
+    }
+
+    #[test]
     fn counter_math() {
         assert_eq!(
             usage(&[100, 20, 25, 40, 5, 2, 3, 5], &[0; 8]),

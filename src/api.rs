@@ -176,6 +176,85 @@ impl Remote {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn remote_sample_combines_status_and_inventory_and_rejects_missing_data() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        // A loopback-only fixture exercises parsing and routing without a live PVE node.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let status = json!({"data": {
+                "cpu":"0.25", "wait":0.05, "cpuinfo":{"cpus":4}, "uptime":120,
+                "memory":{"used":10,"total":40}, "rootfs":{"used":2,"total":10},
+                "loadavg":["0.2","0.5","0.4"]
+            }});
+            let resources = json!({"data":[
+                {"node":"demo","type":"qemu","vmid":5,"name":"guest","status":"running"},
+                {"node":"demo","type":"storage","storage":"data","status":"available","disk":3,"maxdisk":10}
+            ]});
+            for (path, body) in [
+                ("/nodes/demo/status", status),
+                ("/cluster/resources", resources),
+                ("/nodes/demo/status", json!({"data":null})),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut lines = BufReader::new(&stream).lines();
+                assert_eq!(
+                    lines.next().unwrap().unwrap(),
+                    format!("GET /api2/json{path} HTTP/1.1")
+                );
+                for line in lines {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                let body = body.to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let mut remote = Remote {
+            agent: Agent::new_with_config(
+                Agent::config_builder()
+                    .proxy(None)
+                    .timeout_global(Some(Duration::from_secs(5)))
+                    .build(),
+            ),
+            base: format!("http://{address}/api2/json"),
+            node: "demo".into(),
+            token: HeaderValue::from_static("fixture"),
+            prev: HashMap::new(),
+            last: Instant::now(),
+        };
+        let s = remote.sample().unwrap();
+        assert_eq!(
+            (s.cpu, s.wait, s.threads, s.uptime),
+            (Some(0.25), Some(0.05), 4, 120)
+        );
+        assert_eq!(s.load, [0.2, 0.5, 0.4]);
+        assert_eq!(s.ram, Some((10., 40.)));
+        assert_eq!((s.swap, s.net, s.disk), (None, None, None));
+        assert_eq!(s.inv.guests[0].id, 5);
+        assert_eq!(s.inv.pools[0].ratio(), Some(0.2));
+        assert_eq!(s.inv.pools[1].ratio(), Some(0.3));
+        assert_eq!(
+            remote.sample().unwrap_err().to_string(),
+            "PVE returned no data"
+        );
+        assert!(remote.prev.contains_key(&5));
+        server.join().unwrap();
+    }
+
     #[test]
     fn inventory_and_io() {
         let rows = json!([{"type":"qemu","node":"a","vmid":100,"status":"running","netin":80,"netout":200,"uptime":100},
@@ -193,6 +272,58 @@ mod tests {
         old.uptime = 200;
         assert_eq!(io(&inv.guests, &HashMap::from([(100, old)]), 10.).0, None);
     }
+    #[test]
+    fn guest_io_aggregates_each_pair_independently_across_resets() {
+        let running = |id| Guest {
+            id,
+            status: "running".into(),
+            uptime: 20,
+            counters: [Some(100); 4],
+            ..Guest::default()
+        };
+        let previous = (1..=4).map(|id| (id, running(id))).collect();
+        let mut guests = (1..=5).map(running).collect::<Vec<_>>();
+        for g in &mut guests {
+            g.counters = [Some(120), Some(140), Some(160), Some(180)];
+        }
+        guests[1].counters[0] = Some(2); // Network reset, disk deltas still valid.
+        guests[2].counters[3] = None; // Missing disk sample, network still valid.
+        guests[3].status = "stopped".into();
+        // The fifth guest has no prior sample.
+        assert_eq!(
+            io(&guests, &previous, 2.),
+            (Some((20., 40.)), Some((60., 80.)))
+        );
+        assert_eq!(io(&guests, &previous, 0.), (None, None));
+    }
+
+    #[test]
+    fn inventory_handles_sparse_records_and_unavailable_storage() {
+        let rows = json!([
+            {"node":"a","type":"lxc","vmid":"101","name":"db\n01","cpu":"0.25","mem":"NaN"},
+            {"node":"a","type":"qemu","template":true,"vmid":102},
+            {"node":"a","type":"qemu","name":"no-id"},
+            {"node":"a","type":"storage","storage":"small","status":"available","disk":1,"maxdisk":10},
+            {"node":"a","type":"storage","storage":"full","status":"available","disk":9,"maxdisk":10},
+            {"node":"a","type":"storage","storage":"offline","status":"unknown","disk":0,"maxdisk":10}
+        ]);
+        let inv = parse_inventory(&rows, "a").unwrap();
+        assert_eq!(inv.guests.len(), 1);
+        let g = &inv.guests[0];
+        assert_eq!((g.id, g.kind, g.name.as_str()), (101, "LXC", "db?01"));
+        assert_eq!((g.cpu, g.mem), (Some(0.25), None));
+        let pools: Vec<_> = inv
+            .pools
+            .iter()
+            .map(|p| (p.name.as_str(), p.ratio()))
+            .collect();
+        assert_eq!(
+            pools,
+            [("offline", None), ("full", Some(0.9)), ("small", Some(0.1))]
+        );
+        assert!(parse_inventory(&json!({}), "a").is_err());
+    }
+
     #[test]
     fn urls() {
         assert_eq!(

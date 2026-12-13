@@ -361,5 +361,15 @@ mod tests {
         v.channels = [chan(16, 8), chan(8, 8), chan(0, 8), chan(24, 8)];
         pack(&[0xabc012], &mut bytes, validate(f, v).unwrap());
         assert_eq!(bytes, [0x12, 0xc0, 0xab, 255]);
+
+        v.bpp = 24;
+        v.channels[3] = Channel::default();
+        let mut row = [0; 6];
+        pack(&[0xabcdef, 0x234567], &mut row, validate(f, v).unwrap());
+        assert_eq!(row, [0xef, 0xcd, 0xab, 0x67, 0x45, 0x23]);
+        assert!(validate(Fix { stride: 5, ..f }, v).is_err());
+        assert!(validate(Fix { len: 13, ..f }, v).is_err());
+        v.channels[0] = chan(8, 8);
+        assert!(validate(f, v).is_err());
     }
 }
