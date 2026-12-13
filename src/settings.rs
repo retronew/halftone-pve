@@ -96,7 +96,7 @@ impl Preferences {
     pub fn remember(&mut self, current: &ui::View, key: char) {
         let screen = self.view.screen;
         self.view = current.clone();
-        if current.player || !matches!(key, '1'..='3' | '<' | '>') {
+        if current.player || !matches!(key, '1'..='4' | '<' | '>') {
             self.view.screen = screen;
         }
     }
@@ -268,6 +268,22 @@ mod tests {
         restored.apply(&Args::parse_from(["app", "--no-rotate"]));
         assert!(!restored.view.rotate);
         assert_eq!(restored.seconds, 35);
+    }
+
+    #[test]
+    fn inventory_is_restored_after_switching_player_panels() {
+        let mut prefs = Preferences::defaults(true);
+        let mut current = prefs.view.clone();
+        current.press('4');
+        prefs.remember(&current, '4');
+        current.player = true;
+        current.press('2');
+        prefs.remember(&current, '2');
+        let saved = prefs.encode();
+        assert_eq!(saved["view"], "inventory");
+        let restored = Preferences::decode(&saved).unwrap();
+        assert_eq!(restored.view.screen, 3);
+        assert!(!restored.view.player);
     }
 
     #[test]

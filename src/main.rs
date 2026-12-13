@@ -513,6 +513,8 @@ fn interactive(
                     KeyCode::Char(c) => c.to_ascii_lowercase(),
                     KeyCode::Tab | KeyCode::Right => '>',
                     KeyCode::BackTab | KeyCode::Left => '<',
+                    KeyCode::Up => '↑',
+                    KeyCode::Down => '↓',
                     _ => continue,
                 };
                 let old = view.clone();
@@ -547,7 +549,7 @@ fn interactive(
                 }
                 if matches!(
                     c,
-                    't' | 'T' | 'd' | 'a' | 'x' | 'r' | 's' | 'c' | '1'..='3' | '<' | '>'
+                    't' | 'T' | 'd' | 'a' | 'x' | 'r' | 's' | 'c' | '1'..='4' | '<' | '>'
                 ) {
                     prefs.remember(&view, c);
                     save_after = Some(Instant::now() + Duration::from_millis(500));

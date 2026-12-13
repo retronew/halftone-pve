@@ -34,8 +34,7 @@ pub const THEME_NAMES: [&str; 12] = [
     "arcade", "lagoon", "ember", "neon", "phosphor", "sakura", "glacier", "amber", "acid", "iris",
     "mono", "crimson",
 ];
-pub const VIEWS: [&str; 3] = ["overview", "compute", "flow"];
-pub const PANELS: [&str; 4] = ["overview", "compute", "flow", "inventory"];
+pub const VIEWS: [&str; 4] = ["overview", "compute", "flow", "inventory"];
 pub const MOTIONS: [&str; 4] = ["off", "smooth", "glow", "prism"];
 pub const PRISM: usize = 3;
 pub const MODES: [&str; 3] = ["gradient", "dots", "hatch"];
@@ -71,12 +70,7 @@ pub struct View {
 }
 impl View {
     pub fn advance(&mut self) {
-        if self.player {
-            self.panel = (self.panel + 1) % PANELS.len();
-            self.panel_page = 0;
-        } else {
-            self.press('>');
-        }
+        self.press(if self.player { '↓' } else { '>' });
     }
     pub fn press(&mut self, c: char) {
         match c {
@@ -95,23 +89,22 @@ impl View {
                     self.motion = PRISM;
                 }
             }
-            '1'..='4' if self.player => {
-                self.panel = c as usize - '1' as usize;
-                self.panel_page = 0;
-                self.help = false;
-            }
-            'n' if self.player => self.panel_page = self.panel_page.wrapping_add(1),
             'r' => self.rotate = !self.rotate,
             'h' | '?' => self.help = !self.help,
-            '1'..='3' | '>' | '<' => {
-                self.screen = match c {
-                    '>' => (self.screen + 1) % VIEWS.len(),
-                    '<' => (self.screen + VIEWS.len() - 1) % VIEWS.len(),
+            '↑' | '↓' if !self.player || self.help => {}
+            '1'..='4' | '>' | '<' | '↑' | '↓' => {
+                let (index, page) = if self.player {
+                    (&mut self.panel, &mut self.panel_page)
+                } else {
+                    (&mut self.screen, &mut self.page)
+                };
+                *index = match c {
+                    '>' | '↓' => (*index + 1) % VIEWS.len(),
+                    '<' | '↑' => (*index + VIEWS.len() - 1) % VIEWS.len(),
                     _ => c as usize - '1' as usize,
                 };
-                self.page = 0;
+                *page = 0;
                 self.help = false;
-                self.player = false;
             }
             'd' => self.mode = (self.mode + 1) % 3,
             's' => {
@@ -124,6 +117,7 @@ impl View {
                 self.panel_page = 0;
                 self.page = 0
             }
+            'n' if self.player => self.panel_page = self.panel_page.wrapping_add(1),
             'n' => self.page = self.page.wrapping_add(1),
             _ => {}
         }
@@ -816,6 +810,8 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
         ui.compute(full, m, s, v, c);
     } else if v.screen == 2 {
         ui.flow(full, m, s, c);
+    } else if v.screen == 3 {
+        ui.inventory(full, m, s, v, c);
     } else {
         let body = footer - y - 2 - 4 * pad;
         let hi = (body * 39 + 50) / 100;
@@ -853,11 +849,8 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
     let end = if v.rotate {
         let held = v.help || v.paused || !m.error.is_empty();
         let next = if w >= 112 {
-            let name = if v.player {
-                PANELS[(v.panel + 1) % PANELS.len()]
-            } else {
-                VIEWS[(v.screen + 1) % VIEWS.len()]
-            };
+            let current = if v.player { v.panel } else { v.screen };
+            let name = VIEWS[(current + 1) % VIEWS.len()];
             format!(" > {name}")
         } else {
             String::new()
@@ -890,7 +883,8 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
         if v.player && !v.help {
             let mut pos = x;
             for (key, label) in [
-                ("1-4", PANELS[v.panel]),
+                ("1-4", VIEWS[v.panel]),
+                ("Up/Dn", "panel"),
                 ("<>", "clip"),
                 ("e", "back"),
                 ("r", "rotate"),
@@ -943,7 +937,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
         }
         let mut pos = x;
         for (key, label) in [
-            ("1-3", if v.help { "back" } else { VIEWS[v.screen] }),
+            ("1-4", if v.help { "back" } else { VIEWS[v.screen] }),
             ("a", MOTIONS[v.motion]),
             ("t", "theme"),
             ("?", "keys"),
@@ -958,7 +952,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
         ] {
             if key == "r" && v.rotate
                 || key == "c" && (s.inv.guests.is_empty() || s.cores.is_empty())
-                || matches!(key, "s" | "c") && v.screen != 0
+                || matches!(key, "s" | "c") && !matches!(v.screen, 0 | 3)
                 || key == "n" && v.screen == 2
                 || key == "d" && matches!(backend, "block" | "ascii")
             {
@@ -972,7 +966,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
                 pos + key.len() + 1,
                 footer + 1,
                 label,
-                if key == "a" || key == "1-3" {
+                if key == "a" || key == "1-4" {
                     c[0]
                 } else {
                     MUTED

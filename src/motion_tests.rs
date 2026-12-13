@@ -69,6 +69,32 @@ fn page_controls_and_transitions() {
 }
 
 #[test]
+fn four_views_wrap_and_player_arrows_only_move_the_panel() {
+    let mut v = View::default();
+    for i in [1, 2, 3, 0] {
+        v.advance();
+        assert_eq!(v.screen, i);
+    }
+    v.press('<');
+    assert_eq!(ui::VIEWS[v.screen], "inventory");
+    v.press('n');
+    v.press('↓');
+    assert_eq!((v.screen, v.page), (3, 1));
+    v.player = true;
+    v.press(' ');
+    for (key, panel) in [('↑', 3), ('↓', 0), ('↓', 1), ('↑', 0)] {
+        v.press('n');
+        v.press(key);
+        assert_eq!((v.panel, v.panel_page), (panel, 0));
+        assert_eq!((v.screen, v.page), (3, 1));
+        assert!(v.player && v.paused);
+    }
+    v.press('?');
+    v.press('↑');
+    assert!(v.help && v.panel == 0);
+}
+
+#[test]
 fn panels_fit_and_fallback() {
     let dt = Duration::from_secs(1);
     let mut model = Model::demo(dt);
@@ -88,14 +114,14 @@ fn panels_fit_and_fallback() {
             (152, 44),
             (196, 58),
         ] {
-            for (i, title) in ["MEMORY", "LOAD 1m", "DISK I/O", "PALETTE"]
+            for (i, title) in ["MEMORY", "LOAD 1m", "DISK I/O", "STORAGE", "PALETTE"]
                 .iter()
                 .enumerate()
             {
                 for glyph in ["ascii", "block", "braille"] {
                     let view = View {
-                        screen: i % 3,
-                        help: i == 3,
+                        screen: i % ui::VIEWS.len(),
+                        help: i == ui::VIEWS.len(),
                         motion: 2,
                         ..View::default()
                     };
@@ -110,6 +136,14 @@ fn panels_fit_and_fallback() {
                     if i == 1 && source == "API" {
                         assert!(text.contains("HOST HISTORY") && !text.contains("TEMP"))
                     }
+                    if i == 3 {
+                        assert!(text.contains("GUESTS") && text.contains("DISK I/O"));
+                        assert!(text.contains(if source == "API" {
+                            "HOST HISTORY"
+                        } else {
+                            "CPU THREADS"
+                        }));
+                    }
                 }
             }
         }
@@ -118,6 +152,7 @@ fn panels_fit_and_fallback() {
 
 #[test]
 fn frame_flags() {
+    assert!(Args::try_parse_from(["app", "--view", "inventory"]).is_ok());
     assert!(Args::try_parse_from(["app", "--demo", "--benchmark"]).is_ok());
     assert!(Args::try_parse_from(["app", "--benchmark"]).is_err());
     assert!(Args::try_parse_from(["app", "--demo", "--benchmark", "--display", "fb"]).is_err());
@@ -170,7 +205,7 @@ fn replay() {
             model.push(s);
             let switch = i % FRAMES == 0;
             if switch {
-                view.screen = [0, 1, 2, 0][i / FRAMES];
+                view.screen = i / FRAMES;
                 view.theme = [3, 8, 9, 1][i / FRAMES];
                 if i > 0 {
                     wipe.begin(&canvas.rgb, now)
@@ -249,6 +284,8 @@ fn countdown_fits_warnings_and_shows_the_next_page() {
         assert_eq!(line.contains("> compute"), w >= 112);
     }
     v.press('3');
+    assert!(footer(144, &m, &v, 7).contains("r auto 00:07 > inventory"));
+    v.press('4');
     assert!(footer(144, &m, &v, 7).contains("r auto 00:07 > overview"));
     v.press(' ');
     assert!(footer(72, &m, &v, 7).contains("r hold 00:07"));
@@ -301,7 +338,7 @@ fn player_panels_rotate_without_changing_dashboard_or_clip_slot() {
             assert!(text.contains(label), "{w}x{h} {label}");
             assert!(text.contains("r auto 00:12"));
             if w >= 112 {
-                assert!(text.contains(&format!("> {}", ui::PANELS[(i + 1) % 4])));
+                assert!(text.contains(&format!("> {}", ui::VIEWS[(i + 1) % ui::VIEWS.len()])));
             }
             assert!(v.player && v.screen == 2 && v.page == 3 && v.panel == i);
             v.advance();

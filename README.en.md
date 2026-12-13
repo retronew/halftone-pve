@@ -4,9 +4,9 @@
 
 HALFTONE is a read-only Rust dashboard for a monitor connected to a Proxmox VE host, a Linux console or an SSH terminal. It draws dithered charts, a CPU heatmap and mirrored I/O graphs, with optional motion.
 
-![Three views rotating with a countdown and simulated data](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/motion.gif)
+![Four views rotating with a countdown and simulated data](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/motion.gif)
 
-[Overview](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [CPU heatmap](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [Traffic](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [Countdown](#rotation-countdown) · [Keys](#keyboard-shortcuts) · [Remote access](#windows-and-remote-access)
+[Overview](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [CPU heatmap](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [Traffic](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [Guests and storage](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/inventory.png) · [Countdown](#rotation-countdown) · [Keys](#keyboard-shortcuts) · [Remote access](#windows-and-remote-access)
 
 The previews use synthetic data. The GIF plays at a reduced frame rate.
 
@@ -32,7 +32,7 @@ cargo build --release --locked
 cargo run --release --locked -- --demo --theme neon --motion glow --rotate 20
 ~~~
 
-Press **1 / 2 / 3** to select a view, **a** for motion, **t** for colors, **?** for help and **q** to quit. On Linux, run `./target/release/halftone` for local metrics.
+Press **1 / 2 / 3 / 4** to select a view, **a** for motion, **t** for colors, **?** for help and **q** to quit. On Linux, run `./target/release/halftone` for local metrics.
 
 ## A monitor connected to the host
 
@@ -98,6 +98,7 @@ Interactive sessions remember the palette, dither mode, motion, frame rate, manu
 | 1 · overview | Host, network, disks, guests and storage |
 | 2 · compute | One row per logical CPU, oldest samples on the left and current values on the right. Press **n** for more threads. Charts show one-minute load, I/O wait and temperature, with memory as a fallback. The remote API uses a host utilization heatmap. |
 | 3 · flow | Receive and read above the center line, transmit and write below it, on a shared scale. PEAK and MEAN use valid readings. With space and at least two samples, P95 and a histogram show the 95th percentile and relative counts by rate band. |
+| 4 · inventory | VM and container status, CPU and memory usage, storage pool capacity, CPU history and disk I/O. Press `n` to page through the lists. |
 
 Live history starts empty and holds up to 121 samples. Missing readings appear blank or as `--`. Demo history is prefilled.
 
@@ -132,7 +133,8 @@ In Windows Terminal, open the extracted directory or `target\release` for a loca
 | Key | Action |
 | --- | --- |
 | q / Esc / Ctrl+C | Quit. Esc closes help when open. |
-| 1 / 2 / 3, Tab / Shift+Tab, left / right | Select a view or move between views |
+| 1 / 2 / 3 / 4, Tab / Shift+Tab, left / right | Select a view or move between views |
+| ↑ / ↓ during playback | Cycle left panels. Left and right still change clips. |
 | a | Cycle off → smooth → glow → prism |
 | x | Toggle prism or return to the previous motion mode |
 | t / Shift+T | Next or previous theme |
@@ -153,7 +155,7 @@ Use clips you have permission to use. Install FFmpeg or set `FFMPEG` to its exec
 cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 clip2.mp4
 ~~~
 
-Place a single `.loops` file beside the executable. Press **e** to open it, left or right to switch clips, **Space** to pause and **e** or **Esc** to return. Alternatively, start with `./halftone --loops my-pack.loops`. The filename appears on screen. Press **r** during playback to rotate the left panel at the configured interval. **1–4** select overview, CPU heatmap, network and disk, or guests and storage. The main dashboard retains its page and remaining time. Panel changes leave playback uninterrupted. Space pauses both sides.
+Place a single `.loops` file beside the executable. Press **e** to open it, left or right to switch clips, **Space** to pause and **e** or **Esc** to return. Alternatively, start with `./halftone --loops my-pack.loops`. The filename appears on screen. Press **r** during playback to rotate the left panel at the configured interval. Use **↑ / ↓** to cycle through the panels. **1–4** select overview, CPU heatmap, network and disk, or guests and storage. The main dashboard retains its page and remaining time. Panel changes leave playback uninterrupted. Space pauses both sides.
 
 `--motion prism` sweeps colors across charts and clips while labels and warnings keep their colors. Terminals use stepped gradients to limit traffic. Try `--fps 12` over SSH.
 
@@ -181,7 +183,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## Releasing
 
-The [release workflow](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) runs on version tags such as `v0.3.4`. Update `Cargo.toml`, `Cargo.lock` and the release notes, then commit and push. Tag the matching commit using these commands with `jq` installed.
+The [release workflow](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) runs on version tags such as `v0.3.5`. Update `Cargo.toml`, `Cargo.lock` and the release notes, then commit and push. Tag the matching commit using these commands with `jq` installed.
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

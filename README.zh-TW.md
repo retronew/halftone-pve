@@ -4,9 +4,9 @@
 
 用 Rust 編寫的唯讀儀表板，支援 Linux 文字主控台、SSH 和顯示卡直接連接的螢幕。可檢視點陣曲線、逐執行緒熱圖和雙向流量，按需開啟動畫效果。
 
-![HALFTONE 使用模擬指標示範三個頁面的輪播與倒數計時](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/motion.gif)
+![HALFTONE 使用模擬指標示範四個頁面的輪播與倒數計時](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/motion.gif)
 
-[總覽](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [逐執行緒熱圖](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [雙向流量](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [輪播倒數計時](#輪播倒數計時) · [快捷鍵](#快捷鍵) · [遠端檢視](#windows-示範與遠端檢視)
+[總覽](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [逐執行緒熱圖](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [雙向流量](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [來賓與儲存](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/inventory.png) · [輪播倒數計時](#輪播倒數計時) · [快捷鍵](#快捷鍵) · [遠端檢視](#windows-示範與遠端檢視)
 
 預覽圖只含程式生成的模擬指標，GIF 已降幀以便網頁播放。
 
@@ -32,7 +32,7 @@ cargo build --release --locked
 cargo run --release --locked -- --demo --theme neon --motion glow --rotate 20
 ~~~
 
-按 **1 / 2 / 3** 切頁，**a** 切換動畫效果，**t** 換色，**?** 顯示主題與按鍵，**q** 退出。Linux 上直接執行 `./target/release/halftone` 讀取本機指標。
+按 **1 / 2 / 3 / 4** 切頁，**a** 切換動畫效果，**t** 換色，**?** 顯示主題與按鍵，**q** 退出。Linux 上直接執行 `./target/release/halftone` 讀取本機指標。
 
 ## 在顯示卡直連的 PVE 機器上執行
 
@@ -94,13 +94,14 @@ chmod +x ./halftone
 - 啟動參數優先，也會儲存。使用 `--config FILE` 指定獨立的設定檔，或以 `--no-config` 暫時使用預設值並略過讀寫。`--no-rotate` 關閉輪播但保留間隔。`--once`、`--png` 與重新導向輸出一律略過設定檔。
 - 設定檔只包含顯示偏好，不含連線資訊、權杖或動畫路徑。檔案損毀時保留原檔並採用預設值，結束時顯示提示。
 
-### 三個頁面
+### 四個頁面
 
 | 頁面 | 主要指標 |
 | --- | --- |
 | 1 · overview | 主機、網路、磁碟、來賓及儲存總覽 |
 | 2 · compute | 邏輯 CPU 熱圖，每行一執行緒，從左到右由舊到新，右側給出目前值。窄屏用 n 翻頁。附 1 分鐘負載曲線、I/O 等待和溫度趨勢。沒有溫度時改為記憶體，遠端 API 顯示主機各項佔用率熱圖 |
 | 3 · flow | 網路收發和磁碟讀寫使用映象曲線，上方接收或讀，下方傳送或寫。兩側共用縱軸。PEAK 與 MEAN 分別為有效樣本的最高值和算術平均值。空間足夠並有至少兩筆有效讀數時顯示 P95 和直方圖，橫軸為從 0 到圖表上限的速率，柱高表示各區間的相對樣本數 |
+| 4 · inventory | 虛擬機器與容器的狀態、CPU 和記憶體用量，儲存集區用量，以及 CPU 和磁碟讀寫趨勢。按 `n` 翻頁 |
 
 啟動時真實資料從空白歷史開始積累，最多保留 121 個點。缺失指標顯示空白或 --。示範模式預填歷史。
 
@@ -135,7 +136,8 @@ chmod +x ./halftone
 | 鍵 | 功能 |
 | --- | --- |
 | q / Esc / Ctrl+C | 退出儀表板。說明頁按 Esc 返回 |
-| 1 / 2 / 3，Tab / Shift+Tab，左右方向鍵 | 選擇頁面，向前或向後切換 |
+| 1 / 2 / 3 / 4，Tab / Shift+Tab，左右方向鍵 | 選擇頁面，向前或向後切換 |
+| ↑ / ↓（播放時） | 切換左側面板，左右鍵仍可切換動畫片段 |
 | a | 關閉 → 平滑 → 流光 → 炫彩，循環切換 |
 | x | 切換炫彩模式，再按一次回到先前的動畫效果 |
 | t / Shift+T | 下一套或上一套主題 |
@@ -144,7 +146,7 @@ chmod +x ./halftone
 | e | 開啟或離開本機動畫，左右鍵切換片段 |
 | d | 細點陣和像素模式下切換漸變、點陣、斜紋 |
 | c | 來賓列表和邏輯 CPU 檢視切換，僅本機 |
-| n | 下一頁，總覽的來賓與儲存分別迴圈，計算頁切換 CPU 執行緒 |
+| n | 來賓、儲存集區和 CPU 執行緒各自翻到下一頁 |
 | s | 按來賓 CPU 或記憶體使用量排序 |
 | 空格 | 凍結或恢復畫面，後臺繼續取樣 |
 
@@ -156,7 +158,7 @@ chmod +x ./halftone
 cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 clip2.mp4
 ~~~
 
-在程式旁放一個 `.loops` 檔案，按 **e** 開啟，左右鍵切換片段，空白鍵暫停，**e** 或 **Esc** 返回。也可用 `./halftone --loops my-pack.loops` 直接開啟指定檔案。畫面上會顯示檔名。播放時按 **r** 讓左側依原間隔輪播，按 **1–4** 選擇總覽、CPU 熱圖、網路與磁碟、來賓與儲存。主儀表板保留原頁及剩餘時間。左側切頁不會影響影片，空白鍵可暫停兩側。
+在程式旁放一個 `.loops` 檔案，按 **e** 開啟，左右鍵切換片段，空白鍵暫停，**e** 或 **Esc** 返回。也可用 `./halftone --loops my-pack.loops` 直接開啟指定檔案。畫面上會顯示檔名。播放時按 **r** 讓左側依原間隔輪播，按 **↑ / ↓** 循環切換左側面板，也可按 **1–4** 選擇總覽、CPU 熱圖、網路與磁碟、來賓與儲存。主儀表板保留原頁及剩餘時間。左側切頁不會影響影片，空白鍵可暫停兩側。
 
 `--motion prism` 讓圖表與動畫的色彩快速流動，文字和警示保留原色。一般終端採用分段漸層以降低傳輸量，使用 SSH 時建議先試 `--fps 12`。
 
@@ -184,7 +186,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## 發佈版本
 
-[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修訂號` 形式的 Git 標籤時執行，例如 `v0.3.4`。以下發布命令需要 jq。釋出前更新 Cargo.toml、Cargo.lock 和版本說明，提交併推送程式碼，再在該提交上建立匹配的標籤。
+[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修訂號` 形式的 Git 標籤時執行，例如 `v0.3.5`。以下發布命令需要 jq。釋出前更新 Cargo.toml、Cargo.lock 和版本說明，提交併推送程式碼，再在該提交上建立匹配的標籤。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

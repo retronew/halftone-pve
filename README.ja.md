@@ -4,9 +4,9 @@
 
 HALFTONE は Rust 製の読み取り専用ダッシュボードです。Proxmox VE ホストに直結したモニター、Linux のテキストコンソール、SSH 端末で、ディザ処理したグラフや CPU のヒートマップ、双方向の転送速度を表示します。アニメーションはキー操作で切り替えられます。
 
-![サンプルデータによる3画面の自動切り替えとカウントダウン](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/motion.gif)
+![サンプルデータによる4画面の自動切り替えとカウントダウン](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/motion.gif)
 
-[概要](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [CPU ヒートマップ](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [転送速度](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [カウントダウン](#自動切り替えとカウントダウン) · [キー操作](#キー操作) · [リモート接続](#windows-とリモート接続)
+[概要](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [CPU ヒートマップ](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [転送速度](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [ゲストとストレージ](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/inventory.png) · [カウントダウン](#自動切り替えとカウントダウン) · [キー操作](#キー操作) · [リモート接続](#windows-とリモート接続)
 
 プレビューにはデモ用のデータを使っています。GIF はウェブ用にフレームレートを下げています。
 
@@ -32,7 +32,7 @@ cargo build --release --locked
 cargo run --release --locked -- --demo --theme neon --motion glow --rotate 20
 ~~~
 
-**1 / 2 / 3** で画面、**a** でアニメーション、**t** で配色を切り替えます。**?** でヘルプを開き、**q** で終了します。Linux ホストの実測値は `./target/release/halftone` で表示できます。
+**1 / 2 / 3 / 4** で画面、**a** でアニメーション、**t** で配色を切り替えます。**?** でヘルプを開き、**q** で終了します。Linux ホストの実測値は `./target/release/halftone` で表示できます。
 
 ## ホストに直結したモニターで使う
 
@@ -98,6 +98,7 @@ chmod +x ./halftone
 | 1 · overview | ホスト、ネットワーク、ディスク、ゲスト、ストレージの概要 |
 | 2 · compute | 論理 CPU ごとに 1 行のヒートマップを表示します。左が過去、右が現在です。**n** で続きを表示します。1 分間の平均負荷、I/O 待ち時間、温度の推移も確認できます。温度が取れないときはメモリを、リモート接続時はホストの使用率を表示します。 |
 | 3 · flow | 受信と読み取りを上側、送信と書き込みを下側に同じ目盛りで表示します。PEAK と MEAN は有効な測定値の最大値と平均値です。表示領域に余裕があり、有効な測定値が 2 件以上あると、95 パーセンタイルと速度帯別の相対度数も表示します。 |
+| 4 · inventory | 仮想マシンとコンテナの状態、CPU とメモリの使用量、ストレージプールの使用量、CPU とディスク I/O の推移を表示します。`n` で一覧をめくります。 |
 
 実測時の履歴は空の状態から始まり、最大 121 件を保持します。欠測値は空欄または `--` です。デモでは最初から履歴が入っています。
 
@@ -132,7 +133,8 @@ Windows Terminal で展開先、またはビルドした `target\release` に移
 | キー | 機能 |
 | --- | --- |
 | q / Esc / Ctrl+C | 終了。ヘルプ表示中の Esc は元の画面に戻る |
-| 1 / 2 / 3、Tab / Shift+Tab、左右の矢印 | 画面を選ぶ、次または前の画面に移る |
+| 1 / 2 / 3 / 4、Tab / Shift+Tab、左右の矢印 | 画面を選ぶ、次または前の画面に移る |
+| ↑ / ↓（再生中） | 左パネルを切り替える。左右の矢印でクリップを切り替える |
 | a | off → smooth → glow → prism の順に切り替える |
 | x | prism に切り替える。もう一度押すと直前の表示効果に戻る |
 | t / Shift+T | 次または前のテーマ |
@@ -153,7 +155,7 @@ Windows Terminal で展開先、またはビルドした `target\release` に移
 cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 clip2.mp4
 ~~~
 
-実行ファイルと同じ場所に `.loops` ファイルを 1 個置きます。**e** で開き、左右の矢印でクリップを切り替え、スペースで一時停止、**e** または **Esc** で戻ります。`./halftone --loops my-pack.loops` で直接指定することもできます。画面にファイル名が表示されます。再生中に **r** を押すと、設定した間隔で左側だけが切り替わります。**1～4** で概要、CPU ヒートマップ、ネットワークとディスク、ゲストとストレージを選べます。元の画面と残り時間は保持されます。切り替えても動画は止まりません。スペースで両方を一時停止できます。
+実行ファイルと同じ場所に `.loops` ファイルを 1 個置きます。**e** で開き、左右の矢印でクリップを切り替え、スペースで一時停止、**e** または **Esc** で戻ります。`./halftone --loops my-pack.loops` で直接指定することもできます。画面にファイル名が表示されます。再生中に **r** を押すと、設定した間隔で左側だけが切り替わります。**↑ / ↓** で左パネルを順に切り替えます。**1～4** で概要、CPU ヒートマップ、ネットワークとディスク、ゲストとストレージを選べます。元の画面と残り時間は保持されます。切り替えても動画は止まりません。スペースで両方を一時停止できます。
 
 `--motion prism` ではグラフと動画の色が高速で流れます。文字と警告の色は変わりません。端末では段階的なグラデーションで転送量を抑えます。SSH では `--fps 12` から試してください。
 
@@ -181,7 +183,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## リリース
 
-[リリースワークフロー](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml)は `v0.3.4` のようなバージョンタグをプッシュすると実行されます。`Cargo.toml`、`Cargo.lock`、リリースノートを更新してコミットとプッシュを済ませ、`jq` を用意して対象コミットにタグを付けます。
+[リリースワークフロー](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml)は `v0.3.5` のようなバージョンタグをプッシュすると実行されます。`Cargo.toml`、`Cargo.lock`、リリースノートを更新してコミットとプッシュを済ませ、`jq` を用意して対象コミットにタグを付けます。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

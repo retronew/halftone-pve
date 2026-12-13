@@ -3,6 +3,71 @@ use super::*;
 type Metric = fn(&Point) -> Option<f64>;
 
 impl Scene {
+    pub(super) fn inventory(&mut self, r: Area, m: &Model, s: &Sample, v: &View, c: &[u32; 6]) {
+        let Area { x, y, w, h } = r;
+        let gap = if w >= 112 { 5 } else { 2 };
+        let left = (w - gap) * 59 / 100;
+        let right = w - gap - left;
+        let rx = x + left + gap;
+        // Give long lists extra rows, keeping enough space for the history plots.
+        let threads = (v.cores || s.inv.guests.is_empty()) && !s.cores.is_empty();
+        let rows = if threads {
+            1 + s.cores.len().div_ceil((left / 13).max(2))
+        } else {
+            2 + s.inv.guests.len()
+        };
+        let top = rows
+            .max(1 + 2 * s.inv.pools.len())
+            .clamp((h / 3).max(7), h - 9);
+        self.guests(
+            Area {
+                x,
+                y,
+                w: left,
+                h: top,
+            },
+            s,
+            v,
+            c,
+        );
+        let pools = Area {
+            x: rx,
+            y,
+            w: right,
+            h: top,
+        };
+        if s.inv.pools.is_empty() {
+            self.put(rx, y, "STORAGE", FG);
+            self.put(rx, y + 2, "No storage pools visible", MUTED);
+        } else {
+            self.storage(pools, s, v, c);
+        }
+        self.rule(x, y + top, left);
+        self.rule(rx, y + top, right);
+        let lower = Area {
+            x,
+            y: y + top + 1,
+            w: left,
+            h: h - top - 1,
+        };
+        if threads {
+            self.cpu(lower, s, m, c);
+        } else {
+            self.history(lower, m, s, v, c);
+        }
+        self.io(
+            Area {
+                x: rx,
+                w: right,
+                ..lower
+            },
+            s,
+            m,
+            [c[4], c[5]],
+            true,
+        );
+    }
+
     pub(super) fn loop_panel(&mut self, r: Area, m: &Model, s: &Sample, v: &View, c: &[u32; 6]) {
         let Area { x, y, w, h } = r;
         let gap = if w >= 116 {
@@ -179,12 +244,12 @@ impl Scene {
         let dy = if h >= 33 { 2 } else { 1 };
         for (i, (key, label)) in [
             if v.player {
-                ("1-4", "Left panel")
+                ("Up/Dn", "Left panel (or 1-4)")
             } else {
-                ("1 2 3", "Overview / Compute / Flow")
+                ("1-4", "Overview CPU Flow Inventory")
             },
             if v.player {
-                ("Tab <>", "Change clip")
+                ("Tab <>", "Change clip (left/right)")
             } else {
                 ("Tab <>", "Change view")
             },
