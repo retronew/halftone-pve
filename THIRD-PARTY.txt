@@ -1,4 +1,4 @@
-HALFTONE 0.3.1 / embedded font and dependency notices
+HALFTONE 0.3.2 / embedded font and dependency notices
 
 JetBrains Mono, Regular and Bold
 Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)

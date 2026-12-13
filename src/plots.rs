@@ -143,3 +143,77 @@ impl Canvas {
         }
     }
 }
+
+impl Canvas {
+    pub(super) fn sprite(&mut self, area: Area, s: &crate::loops::Sprite, mode: usize) {
+        use crate::loops::SIDE;
+        let side = area.w.min(area.h);
+        let x = area.x + (area.w - side) / 2;
+        let y = area.y + area.h - side;
+        let palette = s.palette();
+        let grid = (side / 210).clamp(2, 6);
+        let accent = s.colors[0];
+        let mut spark = [0u32; 64];
+        for (i, c) in spark.iter_mut().enumerate() {
+            *c = mix(BG, accent, (64 - i) as f64 / 190.);
+        }
+        for j in (0..side).step_by(grid) {
+            let dy = 2. * (j as f64 / side as f64) - 1.;
+            for i in (0..side).step_by(grid) {
+                let dx = 2. * (i as f64 / side as f64) - 1.;
+                let sx = (i + grid / 2).min(side - 1) * SIDE / side;
+                let sy = (j + grid / 2).min(side - 1) * SIDE / side;
+                let v = s.at(sx, sy);
+                let u = i / grid;
+                let t = j / grid;
+                let bayer = BAYER[t % 4][u % 4];
+                let ink = if v == 0 {
+                    let d = dx * dx + dy * dy;
+                    if d > 1. || !(u + t).is_multiple_of(3) || bayer > 9 {
+                        continue;
+                    }
+                    spark[((d * 63.) as usize).min(63)]
+                } else {
+                    let k = match mode {
+                        1 => {
+                            if (u + t).is_multiple_of(2) {
+                                4
+                            } else {
+                                12
+                            }
+                        }
+                        2 => ((u + 4 - t % 4) % 4) * 4 + 2,
+                        _ => bayer,
+                    };
+                    palette[v as usize][k]
+                };
+                let size = if v == 0 || mode == 1 { grid - 1 } else { grid };
+                self.rect(x + i, y + j, size.min(side - i), size.min(side - j), ink);
+            }
+        }
+        let stroke = (grid / 2).max(1);
+        for (cx, cy) in [
+            (x, y),
+            (x + side - 1, y),
+            (x, y + side - 1),
+            (x + side - 1, y + side - 1),
+        ] {
+            let len = side / 29;
+            let ink = mix(BG, accent, 0.62);
+            self.rect(
+                if cx == x { x } else { x + side - len },
+                if cy == y { y } else { y + side - stroke },
+                len,
+                stroke,
+                ink,
+            );
+            self.rect(
+                if cx == x { x } else { x + side - stroke },
+                if cy == y { y } else { y + side - len },
+                stroke,
+                len,
+                ink,
+            );
+        }
+    }
+}

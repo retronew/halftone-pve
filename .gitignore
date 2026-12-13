@@ -26,3 +26,9 @@ Thumbs.db
 !/preview/compute.png
 !/preview/flow.png
 !/preview/motion.gif
+
+# User-provided animation packs, sources and private captures
+*.loops
+*.mp4
+*.webm
+/private/

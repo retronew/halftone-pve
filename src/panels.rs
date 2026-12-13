@@ -3,20 +3,121 @@ use super::*;
 type Metric = fn(&Point) -> Option<f64>;
 
 impl Scene {
+    pub(super) fn loop_panel(&mut self, r: Area, m: &Model, s: &Sample, c: &[u32; 6]) {
+        let Area { x, y, w, h } = r;
+        let image = if w < 85 || h < 19 {
+            r
+        } else {
+            let gap = if w >= 116 { 5 } else { 3 };
+            let rw = (2 * h).min(w * 54 / 100).max(w * 42 / 100);
+            let left = w - rw - gap;
+            let body = h - 2;
+            let first = body * 38 / 100;
+            let second = body * 34 / 100;
+            let third = body - first - second;
+            self.cpu(
+                Area {
+                    x,
+                    y,
+                    w: left,
+                    h: first,
+                },
+                s,
+                m,
+                c,
+            );
+            self.rule(x, y + first, left);
+            self.memory(
+                Area {
+                    x,
+                    y: y + first + 1,
+                    w: left,
+                    h: second,
+                },
+                s,
+                c,
+            );
+            self.rule(x, y + first + second + 1, left);
+            self.io(
+                Area {
+                    x,
+                    y: y + h - third,
+                    w: left,
+                    h: third,
+                },
+                s,
+                m,
+                [c[2], c[3]],
+                false,
+            );
+            Area {
+                x: x + left + gap,
+                y,
+                w: rw,
+                h,
+            }
+        };
+        self.player_slot = Some(image);
+    }
+
+    pub fn with_player(mut self, player: Option<&crate::loops::Player>, v: &View) -> Self {
+        if let (Some(p), Some(Area { x, y, w, h })) = (player, self.player_slot) {
+            let colors = THEMES[v.theme];
+            let sprite = p.sprite([colors[0], colors[1]]);
+            self.put(x, y, "LOOP", FG);
+            self.put(
+                x + 6,
+                y,
+                format!("{:02} / {:02}", sprite.clip + 1, sprite.count),
+                colors[0],
+            );
+            let step = if w >= 2 * sprite.count + 17 + p.title.len() {
+                2
+            } else {
+                1
+            };
+            let start = x + w - step * sprite.count;
+            let room = start.saturating_sub(x + 17);
+            if room >= 6 {
+                self.put(x + 16, y, clip(&p.title, room), MUTED);
+            }
+            for i in 0..sprite.count {
+                self.art.push(Art::Dot(
+                    Area {
+                        x: start + i * step,
+                        y,
+                        w: 1,
+                        h: 1,
+                    },
+                    if i == sprite.clip { colors[0] } else { RULE },
+                ));
+            }
+            self.art.push(Art::Sprite(
+                Area {
+                    x,
+                    y: y + 1,
+                    w,
+                    h: h - 1,
+                },
+                sprite,
+            ));
+        }
+        self
+    }
     pub(super) fn guide(&mut self, r: Area, v: &View, c: &[u32; 6]) {
         let Area { x, y, w, h } = r;
         let sep = x + w / 2;
-        let pad = (h - 14) / 3;
+        let pad = (h - 15) / 3;
         let y = y + pad;
         self.put(x, y, "CONTROLS", FG);
         self.put(sep, y, "PALETTE", FG);
         self.right(r.end(), y, THEME_NAMES[v.theme], c[0]);
-        let dy = if h >= 31 { 2 } else { 1 };
+        let dy = if h >= 33 { 2 } else { 1 };
         for (i, (key, label)) in [
             ("1 2 3", "Overview / Compute / Flow"),
             ("Tab <>", "Change view"),
             ("a", "Off / Smooth / Glow"),
-            ("r", "Auto rotation"),
+            ("r", "Rotate pages / MM:SS"),
             ("t T", "Next / previous palette"),
             ("d", "Dither pattern"),
             ("space", "Pause / resume"),
@@ -25,6 +126,7 @@ impl Scene {
             ("c", "Guests / CPU threads"),
             ("? h", "Close this guide"),
             ("q", "Exit"),
+            ("e", "Local animation pack"),
         ]
         .iter()
         .enumerate()
@@ -32,6 +134,9 @@ impl Scene {
             let yy = y + 2 + i * dy;
             self.put(x, yy, key, c[0]);
             self.put(x + 8, yy, label, MUTED);
+            if i >= THEME_NAMES.len() {
+                continue;
+            }
             let active = i == v.theme;
             self.put(sep, yy, if active { ">" } else { " " }, c[0]);
             self.put(sep + 2, yy, THEME_NAMES[i], if active { FG } else { MUTED });

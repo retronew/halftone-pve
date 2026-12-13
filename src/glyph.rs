@@ -190,6 +190,7 @@ pub fn render(scene: Scene, glyph: &str, depth: &str) -> Buffer {
     let ascii = glyph == "ascii";
     for art in scene.art {
         match art {
+            Art::Sprite(r, s) => sprite(&mut buf, r, &s, glyph),
             Art::Plot(p) => graph(&mut buf, &p, scene.mode, glyph, scene.glow),
             Art::Heat(p) => {
                 let Area { x, y, w, h } = p.rect;
@@ -391,4 +392,49 @@ pub fn render(scene: Scene, glyph: &str, depth: &str) -> Buffer {
         cell.bg = convert(cell.bg, depth);
     }
     buf
+}
+
+fn sprite(buf: &mut Buffer, r: Area, s: &crate::loops::Sprite, glyph: &str) {
+    use crate::loops::SIDE;
+    let h = r.h.min(r.w / 2);
+    let w = 2 * h;
+    let x = r.x + (r.w - w) / 2;
+    let y = r.y + r.h - h;
+    let palette = s.palette();
+    for j in 0..h {
+        for i in 0..w {
+            let mut bits = 0u8;
+            let mut sum = 0;
+            let mut used = 0;
+            for (dy, line) in BITS.iter().enumerate() {
+                for (dx, bit) in line.iter().enumerate() {
+                    let xx = i * 2 + dx;
+                    let yy = j * 4 + dy;
+                    let value =
+                        s.at((2 * xx + 1) * SIDE / (4 * w), (2 * yy + 1) * SIDE / (8 * h)) as usize;
+                    if value == 0 {
+                        continue;
+                    }
+                    sum += value;
+                    used += 1;
+                    if value > 2 * BAYER[yy % 4][xx % 4] + 1 {
+                        bits |= bit
+                    }
+                }
+            }
+            if used == 0 {
+                continue;
+            }
+            let level = (sum / used).min(34);
+            let fg = palette[level.max(7)][12];
+            let bg = mix(BG, fg, used as f64 * 0.024);
+            let k = (sum / 32).min(7);
+            let ch = match glyph {
+                "braille" => braille(bits),
+                "ascii" => [' ', '.', ':', '+', '*', '#', '%', '@'][k],
+                _ => [' ', '░', '░', '▒', '▒', '▓', '▓', '█'][k],
+            };
+            dot(buf, x + i, y + j, ch, fg, bg)
+        }
+    }
 }

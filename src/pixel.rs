@@ -178,6 +178,7 @@ impl Canvas {
         }
         for art in &scene.art {
             match art {
+                Art::Sprite(r, s) => self.sprite(self.area(*r), s, scene.mode),
                 Art::Rule(r) => {
                     let a = self.area(*r);
                     self.rect(

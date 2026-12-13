@@ -34,9 +34,9 @@ jobs:
           test "$(bundle/halftone --version)" = "halftone $version"
           bundle/halftone --demo --view compute --width 96 --height 32 --once > "$RUNNER_TEMP/snapshot"
           grep -F "HALFTONE $GITHUB_REF_NAME" "$RUNNER_TEMP/snapshot"
-          cp README.md THIRD-PARTY.txt bundle/
-          (cd bundle && sha256sum halftone README.md THIRD-PARTY.txt > SHA256SUMS)
-          tar -czf "halftone-${GITHUB_REF_NAME}-linux-x86_64-musl.tar.gz" -C bundle halftone README.md THIRD-PARTY.txt SHA256SUMS
+          cp README*.md THIRD-PARTY.txt bundle/
+          (cd bundle && sha256sum halftone README*.md THIRD-PARTY.txt > SHA256SUMS)
+          (cd bundle && tar -czf "../halftone-${GITHUB_REF_NAME}-linux-x86_64-musl.tar.gz" halftone README*.md THIRD-PARTY.txt SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
@@ -65,7 +65,8 @@ jobs:
           $lines = & .\target\release\halftone.exe --demo --once --width 100 --height 30 --view flow
           if (-not ($lines -match "HALFTONE v$version")) { throw "Missing dashboard version" }
           New-Item -ItemType Directory -Path bundle | Out-Null
-          Copy-Item -LiteralPath target/release/halftone.exe,README.md,THIRD-PARTY.txt -Destination bundle
+          Copy-Item -LiteralPath target/release/halftone.exe,THIRD-PARTY.txt -Destination bundle
+          Copy-Item -Path README*.md -Destination bundle
           Compress-Archive -Path bundle/* -DestinationPath "halftone-$env:GITHUB_REF_NAME-windows-x86_64.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -95,8 +96,13 @@ jobs:
           set -euo pipefail
           linux="halftone-${GITHUB_REF_NAME}-linux-x86_64-musl.tar.gz"
           windows="halftone-${GITHUB_REF_NAME}-windows-x86_64.zip"
-          tar -tzf "$linux"
+          tar -tzf "$linux" > linux-files
           unzip -t "$windows"
+          unzip -Z1 "$windows" > windows-files
+          for doc in README.md README.en.md README.zh-TW.md README.ja.md; do
+            grep -Fx "$doc" linux-files
+            grep -Fx "$doc" windows-files
+          done
           sha256sum "$linux" "$windows" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "HALFTONE $GITHUB_REF_NAME" \

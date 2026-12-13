@@ -5,8 +5,10 @@ mod fb;
 mod glyph;
 #[cfg(target_os = "linux")]
 mod local;
+mod loops;
 mod motion;
 mod pixel;
+mod rotation;
 mod ui;
 
 #[cfg(target_os = "linux")]
@@ -87,9 +89,12 @@ struct Args {
     /// First dashboard page
     #[arg(long,default_value="overview",value_parser=ui::VIEWS)]
     view: String,
-    /// Cycle dashboard pages every N seconds
+    /// Show a countdown and switch pages every N seconds (r toggles, default 30 s)
     #[arg(long,value_parser=clap::value_parser!(u32).range(5..=3600))]
     rotate: Option<u32>,
+    /// Start with a local animation pack. Press e to toggle the player.
+    #[arg(long)]
+    loops: Option<PathBuf>,
     #[arg(long,default_value="gradient",value_parser=["gradient","dots","hatch"])]
     mode: String,
     #[arg(long,default_value="auto",value_parser=["auto","ascii","block","braille"])]
@@ -184,10 +189,16 @@ fn once(a: &Args, mut input: Input, mut m: Model, view: &ui::View) -> Result<()>
         }
         m.push(input.sample()?);
     }
+    let player = a.loops.as_deref().map(loops::Player::open).transpose()?;
+    let snapshot = |w, h, kind| {
+        ui::build(w, h, &m, view, kind)
+            .with_countdown(a.rotate.unwrap_or_default().into())
+            .with_player(player.as_ref(), view)
+    };
     if let Some(file) = &a.png {
         let mut canvas = pixel::Canvas::new(a.width.unwrap_or(1920), a.height.unwrap_or(1080))?;
         let (w, h) = canvas.layout();
-        canvas.draw(&ui::build(w, h, &m, view, "pixel"));
+        canvas.draw(&snapshot(w, h, "pixel"));
         return canvas.png(file);
     }
     let (w, h) = dimensions();
@@ -197,7 +208,7 @@ fn once(a: &Args, mut input: Input, mut m: Model, view: &ui::View) -> Result<()>
         "Invalid snapshot dimensions"
     );
     let (glyph, depth) = a.style();
-    let buffer = glyph::render(ui::build(w, h, &m, view, glyph), glyph, depth);
+    let buffer = glyph::render(snapshot(w, h, glyph), glyph, depth);
     let mut out = io::BufWriter::new(io::stdout().lock());
     for row in buffer.content.chunks(w) {
         let mut last = None;
@@ -280,6 +291,8 @@ fn interactive(
     };
     #[cfg(not(target_os = "linux"))]
     ensure!(a.display != "fb", "fbdev requires Linux");
+    let mut player = a.loops.as_deref().map(loops::Player::open).transpose()?;
+    let mut previous_frame = None;
     let guard = TermGuard::init()?;
     // Drop the graphics guard first so the VT is back in text mode before cleanup.
     #[cfg(target_os = "linux")]
@@ -307,8 +320,8 @@ fn interactive(
     let mut frozen = None;
     let fps = a.fps.unwrap_or(if a.display == "fb" { 24 } else { 12 });
     let period = Duration::from_secs_f64(1. / fps as f64);
-    let cycle = Duration::from_secs(a.rotate.unwrap_or(30).into());
-    let mut rotate_at = Instant::now() + cycle;
+    let mut rotation = rotation::Rotation::new(a.rotate.unwrap_or(30));
+    let mut last_seconds = None;
     let mut stage = motion::Stage::new(dt);
     let mut wipe = motion::Wipe::default();
     let mut deadline = Instant::now();
@@ -327,14 +340,29 @@ fn interactive(
             }
         }
         let now = Instant::now();
-        if view.rotate && !view.paused && !view.help && m.error.is_empty() && now >= rotate_at {
+        let running = view.rotate
+            && !view.paused
+            && !view.help
+            && !view.player
+            && m.error.is_empty()
+            && m.current.is_some();
+        if rotation.tick(now, running) {
             view.press('>');
-            rotate_at = now + cycle;
             transition = true;
             reset = true;
             dirty = true;
         }
-        if dirty || active && now >= deadline {
+        // Never restart chart interpolation just to change the footer, even with a
+        // slow API interval or motion disabled.
+        let seconds = view.rotate.then(|| rotation.seconds());
+        if let Some(p) = player.as_mut() {
+            p.tick(now, !view.paused && !view.help && m.current.is_some())
+        }
+        let clip_frame = player.as_ref().map(loops::Player::frame);
+        if dirty
+            || seconds != last_seconds
+            || (active || clip_frame != previous_frame) && now >= deadline
+        {
             let model = frozen.as_ref().unwrap_or(&m);
             let animate = view.motion > 0
                 && !view.paused
@@ -362,7 +390,12 @@ fn interactive(
                 reset = false;
                 transition = false;
             }
-            let scene = stage.frame(now);
+            let scene = stage
+                .frame(now)
+                .with_countdown(seconds.unwrap_or_default())
+                .with_player(player.as_ref(), &view);
+            previous_frame = clip_frame;
+            last_seconds = seconds;
             if a.display == "tty" {
                 let w = scene.buf.area.width as usize;
                 let frame = glyph::render(scene, glyph, depth);
@@ -400,7 +433,15 @@ fn interactive(
             };
             dirty = false;
         }
-        let wait = if active {
+        let wait = if player.is_some() && !view.paused && !view.help {
+            if now < deadline {
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(12))
+            } else {
+                Duration::from_millis(8)
+            }
+        } else if active {
             deadline
                 .saturating_duration_since(Instant::now())
                 .min(Duration::from_millis(100))
@@ -422,16 +463,16 @@ fn interactive(
                     dirty = true;
                     transition = true;
                     reset = true;
-                    rotate_at = Instant::now() + cycle;
                     continue;
                 }
-                if k.code == KeyCode::Esc
+                if k.code == KeyCode::Esc && !view.player
                     || k.code == KeyCode::Char('q')
                     || (k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c'))
                 {
                     break;
                 }
                 let c = match k.code {
+                    KeyCode::Esc => 'e',
                     KeyCode::Char('T') => 'T',
                     KeyCode::Char(c) => c.to_ascii_lowercase(),
                     KeyCode::Tab | KeyCode::Right => '>',
@@ -439,13 +480,38 @@ fn interactive(
                     _ => continue,
                 };
                 let old = view.clone();
-                view.press(c);
+                view.missing = false;
+                if c == 'e' {
+                    view.help = false;
+                    if view.player {
+                        view.player = false;
+                    } else {
+                        let path = a.loops.clone().or_else(loops::Player::discover);
+                        player = path.and_then(|path| loops::Player::open(&path).ok());
+                        view.player = player.is_some();
+                        view.missing = player.is_none();
+                    }
+                } else if view.player && !view.help && matches!(c, '<' | '>') {
+                    if let Some(p) = &mut player {
+                        p.step(c == '<');
+                    }
+                    dirty = true;
+                    reset = true;
+                } else {
+                    view.press(c);
+                }
+                if !view.player {
+                    player = None;
+                }
                 if c == ' ' {
                     frozen = view.paused.then(|| m.clone());
                 }
                 if old != view {
-                    rotate_at = Instant::now() + cycle;
-                    transition = old.screen != view.screen
+                    if old.screen != view.screen || old.rotate != view.rotate {
+                        rotation.reset();
+                    }
+                    transition = old.player != view.player
+                        || old.screen != view.screen
                         || old.help != view.help
                         || old.theme != view.theme
                         || old.mode != view.mode;
@@ -507,6 +573,7 @@ fn run() -> Result<()> {
                 ui::MOTIONS.iter().position(|n| *n == motion).unwrap()
             }),
         rotate: args.rotate.is_some(),
+        player: args.loops.is_some(),
         theme: ui::THEME_NAMES
             .iter()
             .position(|n| *n == args.theme)

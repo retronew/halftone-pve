@@ -54,6 +54,8 @@ pub struct View {
     pub screen: usize,
     pub motion: usize,
     pub rotate: bool,
+    pub player: bool,
+    pub missing: bool,
     pub help: bool,
     pub theme: usize,
     pub mode: usize,
@@ -79,6 +81,7 @@ impl View {
                 };
                 self.page = 0;
                 self.help = false;
+                self.player = false;
             }
             'd' => self.mode = (self.mode + 1) % 3,
             's' => {
@@ -168,6 +171,7 @@ pub struct Heat {
 }
 #[derive(Clone)]
 pub enum Art {
+    Sprite(Area, crate::loops::Sprite),
     Heat(Heat),
     Plot(Chart),
     Ring(Area, f64, u32),
@@ -179,12 +183,20 @@ pub enum Art {
 }
 #[derive(Clone)]
 pub struct Scene {
+    player_slot: Option<Area>,
+    timer_slot: Option<(usize, usize)>,
     pub glow: Option<f64>,
     pub buf: Buffer,
     pub art: Vec<Art>,
     pub mode: usize,
 }
 impl Scene {
+    pub fn with_countdown(mut self, seconds: u64) -> Self {
+        if let Some((x, y)) = self.timer_slot {
+            self.put(x, y, format!("{:02}:{:02}", seconds / 60, seconds % 60), FG);
+        }
+        self
+    }
     fn put(&mut self, x: usize, y: usize, v: impl AsRef<str>, c: u32) {
         let s = v.as_ref();
         if x >= self.buf.area.width as usize || y >= self.buf.area.height as usize {
@@ -644,6 +656,8 @@ impl Scene {
 
 pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
     let mut ui = Scene {
+        timer_slot: None,
+        player_slot: None,
         glow: (v.motion == 2).then_some(1.6),
         buf: Buffer::empty(Rect::new(0, 0, w as u16, h as u16)),
         art: vec![],
@@ -762,6 +776,8 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
     };
     if v.help {
         ui.guide(full, v, c);
+    } else if v.player {
+        ui.loop_panel(full, m, s, c);
     } else if v.screen == 1 {
         ui.compute(full, m, s, v, c);
     } else if v.screen == 2 {
@@ -799,15 +815,52 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
         ui.storage(b, s, v, c);
     }
     ui.rule(x, footer, end - x);
-    let warn = if !m.error.is_empty() {
+    // Reserve the right edge before laying out the other hints or a warning.
+    let end = if v.rotate {
+        let held = v.help || v.paused || v.player || !m.error.is_empty();
+        let next = if w >= 112 {
+            format!(" > {}", VIEWS[(v.screen + 1) % VIEWS.len()])
+        } else {
+            String::new()
+        };
+        let start = end - next.len() - 12;
+        ui.put(start, footer + 1, "r", FG);
+        ui.put(
+            start + 2,
+            footer + 1,
+            if held { "hold" } else { "auto" },
+            if held { AMBER } else { c[0] },
+        );
+        ui.timer_slot = Some((start + 7, footer + 1));
+        ui.put(start + 12, footer + 1, next, c[0]);
+        start - 3
+    } else {
+        end
+    };
+    let warn = if v.missing {
+        "Need one valid .loops file or --loops PATH"
+    } else if !m.error.is_empty() {
         &m.error
     } else {
         &s.inv.warning
     };
     if !warn.is_empty() && !v.help {
-        ui.put(x, footer + 1, clip(warn, w - 15), AMBER);
+        ui.put(x, footer + 1, clip(warn, end - x - 8), AMBER);
         ui.right(end, footer + 1, "q quit", MUTED);
     } else {
+        if v.player && !v.help {
+            ui.put(
+                x,
+                footer + 1,
+                "e back   < > clip   t theme   space pause   q quit"
+                    .replace("pause", if v.paused { "play" } else { "pause" }),
+                MUTED,
+            );
+            if end >= x + 66 {
+                ui.right(end, footer + 1, THEME_NAMES[v.theme], c[0]);
+            }
+            return ui;
+        }
         let mut tag = THEME_NAMES[v.theme].to_string();
         if w >= 95 {
             tag.push_str(" / ");
@@ -817,6 +870,9 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
                 MODES[v.mode]
             });
         }
+        if v.rotate && w < 87 {
+            tag.clear()
+        }
         let mut pos = x;
         for (key, label) in [
             ("1-3", if v.help { "back" } else { VIEWS[v.screen] }),
@@ -824,14 +880,15 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
             ("t", "theme"),
             ("?", "keys"),
             ("q", "quit"),
-            ("r", if v.rotate { "auto" } else { "rotate" }),
+            ("r", "rotate"),
             ("space", if v.paused { "resume" } else { "pause" }),
             ("d", "dither"),
             ("n", "next"),
             ("s", "sort"),
             ("c", if v.cores { "guests" } else { "cores" }),
         ] {
-            if key == "c" && (s.inv.guests.is_empty() || s.cores.is_empty())
+            if key == "r" && v.rotate
+                || key == "c" && (s.inv.guests.is_empty() || s.cores.is_empty())
                 || matches!(key, "s" | "c") && v.screen != 0
                 || key == "n" && v.screen == 2
                 || key == "d" && matches!(backend, "block" | "ascii")
@@ -846,7 +903,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
                 pos + key.len() + 1,
                 footer + 1,
                 label,
-                if key == "a" || key == "1-3" || key == "r" && v.rotate {
+                if key == "a" || key == "1-3" {
                     c[0]
                 } else {
                     MUTED

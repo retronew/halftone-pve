@@ -1,18 +1,20 @@
 # HALFTONE · Proxmox VE
 
-A read-only Rust dashboard for Linux consoles, SSH and direct-attached displays. Dithered charts, per-thread heatmaps and duplex I/O, with optional motion.
+**简体中文** · [English](README.en.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md)
 
-![Animated dashboard using synthetic measurements](preview/motion.gif)
+用 Rust 编写的只读看板，支持 Linux 文字控制台、SSH 和显卡直连显示器。可查看点阵曲线、逐线程热力图和双向流量，按需开启动效。
 
-[总览](preview/1080p.png) · [逐线程热图](preview/compute.png) · [双向流量](preview/flow.png) · [快捷键](#快捷键) · [远程查看](#windows-演示和远程查看)
+![HALFTONE 使用模拟指标演示三个页面的轮播与倒计时](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/motion.gif)
 
-HALFTONE 是一个 Rust 编写的只读监控看板。适合在 Proxmox VE 主机的直连显示器上长期展示，也能在 SSH 终端或 Windows Terminal 运行。预览图只含程序生成的模拟指标，GIF 已降帧以便网页播放。
+[总览](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [逐线程热图](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [双向流量](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [轮播倒计时](#轮播倒计时) · [快捷键](#快捷键) · [远程查看](#windows-演示和远程查看)
+
+预览图只含程序生成的模拟指标，GIF 已降帧以便网页播放。
 
 ## 快速开始
 
 从 [GitHub Releases](https://github.com/retronew/halftone-pve/releases/latest) 下载与你的系统匹配的程序。也可在下方自行构建。请用同一发行页上的 SHA256SUMS 核对下载文件。
 
-| 平台 | 压缩包 | 解压后在终端试用 |
+| 平台 | 文件名后缀 | 解压后在终端试用 |
 | --- | --- | --- |
 | Proxmox VE / Linux x86-64 | linux-x86_64-musl.tar.gz | `./halftone --demo --motion glow --theme neon` |
 | Windows x86-64 | windows-x86_64.zip | `.\halftone.exe --demo --motion glow --theme neon` |
@@ -34,7 +36,7 @@ cargo run --release --locked -- --demo --theme neon --motion glow --rotate 20
 
 ## 在显卡直连的 PVE 机器上运行
 
-下载并解压 Linux 发行包、在 Linux x86-64 机器构建，或按[从源码构建](#从源码构建)中的 Docker 命令生成静态可执行文件。将 Linux 程序复制到 PVE 并命名为 halftone。在直连显示器上登录，进入文件所在目录。目标主机无需安装桌面、Rust 工具链或额外服务。
+下载并解压 Linux 发行包，或按[从源码构建](#从源码构建)中的 Docker 命令生成静态可执行文件。将 Linux 程序复制到 PVE 并命名为 halftone。在直连显示器上登录，进入文件所在目录。目标主机无需安装桌面、Rust 工具链或额外服务。
 
 ~~~sh
 chmod +x ./halftone
@@ -49,7 +51,7 @@ chmod +x ./halftone
 | 提示 Use --display tty 或通过 SSH 登录 | `./halftone` | Linux 文字控制台默认用 16 色方块，现代 SSH 终端可用更细的点阵 |
 | 符号显示不全 | `./halftone --glyphs ascii --color 16` | 使用基础字符 |
 
-**先看视觉效果**可以运行 `./halftone --display fb --demo` 或 `./halftone --demo`。黄色 DEMO 代表模拟数据。去掉 --demo 才是本机采集。按 **q** 退出。程序不会因未连上 PVE 而自动显示模拟值。
+先看视觉效果可运行 `./halftone --display fb --demo` 或 `./halftone --demo`。黄色 DEMO 代表模拟数据。去掉 --demo 才是本机采集。按 **q** 退出。程序不会因未连上 PVE 而自动显示模拟值。
 
 --probe 仅读取当前 VT 和 fbdev 参数，不写屏、不请求 PVE。它无法保证实际写权限。若显示设备不支持写入或不对宿主机开放，可直接使用终端模式。显卡已直通虚拟机且宿主机不再控制该输出口时，本程序不会从虚拟机夺回控制权。
 
@@ -69,11 +71,22 @@ chmod +x ./halftone
 ./halftone --display fb --motion off --view flow --theme iris
 ~~~
 
-- off 只在新数据、按键、尺寸改变或轮播时重画。smooth 让历史曲线连续移动，柱形和进度条缓动，像素模式切页、切主题有点阵过渡。glow 再叠加曲线扫光、环形高光和热图扫光。扫光是视觉效果，不表示告警或负载高低。
+- off 只在新数据、按键、尺寸改变、轮播或倒计时更新时重画。smooth 让历史曲线连续移动，柱形和进度条缓动，像素模式切页、切主题有点阵过渡。glow 再叠加曲线扫光、环形高光和热图扫光。扫光是视觉效果，不表示告警或负载高低。
 - --display fb 默认 smooth，目标 24 帧/秒。普通终端默认 off，打开动效时目标 12 帧/秒。--fps 可设 5 到 60，按设备性能调整。Linux 文字控制台颜色、图形精度有限，优先使用 fb。SSH 的动态刷新会消耗额外带宽。
 - 动效只改变绘制。数值按真实采样更新，曲线向最新点滚动，最长过渡 2 秒。--interval 控制数据采样间隔，--fps 不改变采样或 pvesh 请求频率。写屏慢时跳过落后的帧。帧缓冲不保证垂直同步。
-- 默认不轮播。--rotate N 开启 5 到 3600 秒间隔的轮播，未传此参数时按 r 使用 30 秒。暂停、帮助页和 STALE 状态下不翻页。按键设置仅本次有效。
 - 任一页面都可按 ? 查看 12 套配色。可传入 --theme arcade、lagoon、ember、neon、phosphor、sakura、glacier、amber、acid、iris、mono 或 crimson。16 色终端下某些色彩会相近。
+
+### 轮播倒计时
+
+按 **r** 开启自动轮播，再按一次关闭。默认每 30 秒切换一次，启动时指定 `--rotate 20` 可直接开启并设为 20 秒，范围为 5 到 3600 秒。
+
+> `r auto 00:12 > compute` 表示还有 12 秒切到计算页。底栏按分、秒倒计时，宽度达到 112 列时还会显示下一页名称。
+
+- 按空格暂停、打开帮助或数据标记为 `STALE` 时，底栏显示 `hold` 并保留剩余时间，恢复后继续。
+- 手动切到另一页会重新计时。切换主题和动效不打断倒计时。按键设置仅在本次运行中生效。
+- 即使关闭动效或采样间隔超过一秒，倒计时也会每秒更新，不额外请求 PVE。
+
+### 三个页面
 
 | 页面 | 主要指标 |
 | --- | --- |
@@ -99,10 +112,10 @@ chmod +x ./halftone
 
 ## Windows 演示和远程查看
 
-在 Windows Terminal 中运行 `.\target\release\halftone.exe --demo --motion glow`。最小 72 列 × 20 行，推荐 144 × 46。窗口太窄时部分文本会缩短，列表自动分页。Windows 版可使用远程模式，不采集本机 Windows 数据。
+在 Windows Terminal 中进入解压目录，运行 `.\halftone.exe --demo --motion glow`。自行编译时先进入 `target\release`。最小 72 列 × 20 行，推荐 144 × 46。窗口太窄时部分文本会缩短，列表自动分页。Windows 版可使用远程模式，不采集本机 Windows 数据。
 
 ~~~powershell
-.\target\release\halftone.exe --url https://pve.example.com:8006 --node pve01 --token-file .\pve.token --ca .\pve-root-ca.pem
+.\halftone.exe --url https://pve.example.com:8006 --node pve01 --token-file .\pve.token --ca .\pve-root-ca.pem
 ~~~
 
 - 将示例地址和节点名替换为实际值。令牌文件仅运行账户可读，内容为单行 `user@realm!id=secret`，也支持 PVE_TOKEN 环境变量。使用具有相应资源只读权限的专用用户和令牌。启用权限分离时实际权限取两者交集，参阅 [PVE 权限文档](https://github.com/proxmox/pve-docs/blob/master/pveum.adoc)。
@@ -118,12 +131,25 @@ chmod +x ./halftone
 | a | 关闭 → 平滑 → 流光，循环切换 |
 | t / Shift+T | 下一套或上一套主题 |
 | ? / h | 帮助和主题色卡 |
-| r | 启停自动轮播 |
+| r | 开关自动轮播和底栏倒计时 |
+| e | 打开或退出本地动画，左右键切换片段 |
 | d | 细点阵和像素模式下切换渐变、点阵、斜纹 |
 | c | 来宾列表和逻辑 CPU 视图切换，仅本机 |
 | n | 下一页，总览的来宾与存储分别循环，计算页切换 CPU 线程 |
 | s | 按来宾 CPU 或内存使用量排序 |
 | 空格 | 冻结或恢复画面，后台继续采样 |
+
+## 本地点阵动画
+
+只用你有权使用的短片。安装 FFmpeg 后在源码目录运行下面的命令。也可用环境变量 `FFMPEG` 指定可执行文件路径。
+
+~~~sh
+cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 clip2.mp4
+~~~
+
+将一个 `.loops` 文件放在程序旁边，按 **e** 打开，左右键切换片段，空格暂停，**e** 或 **Esc** 返回。可用 `./halftone --loops my-pack.loops` 指定文件并直接打开。文件名会出现在屏幕上。播放期间常规轮播暂停，主机数据继续采集。
+
+转换器处理每段的前 10 秒，最多 24 段、合计 240 个压缩重复帧后的画面。适合白底、无声的短循环。播放时无需 FFmpeg。发行包只提供播放器，不含用户素材。
 
 ## 验证与离屏预览
 
@@ -133,7 +159,7 @@ chmod +x ./halftone
 cargo test --release --locked replay -- --ignored --nocapture
 ~~~
 
-将 HALFTONE_FRAMES 环境变量设为已有空目录，运行相同测试可以导出 480 张 1440 × 810 的演示 PNG。按 30 帧/秒播放可预览切页和配色。发布截图时请使用 --demo，真实看板可能包含节点名、设备名和来宾信息。
+将 HALFTONE_FRAMES 环境变量设为已有空目录，运行相同测试可以导出 600 张 1440 × 810 的演示 PNG。以 30 帧/秒播放，20 秒内可预览轮播倒计时、切页和配色。发布截图时请使用 `--demo`，真实看板可能包含节点名、设备名和来宾信息。
 
 ## 从源码构建
 
@@ -145,7 +171,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## 发布版本
 
-[Release 工作流](.github/workflows/release.yml) 只在推送 `v主版本.次版本.修订号` 形式的 Git 标签时运行，例如 `v0.3.1`。发布前更新 Cargo.toml、Cargo.lock 和版本说明，提交并推送代码，再在该提交上创建匹配的标签。
+[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修订号` 形式的 Git 标签时运行，例如 `v0.3.2`。以下发布命令需要 jq。发布前更新 Cargo.toml、Cargo.lock 和版本说明，提交并推送代码，再在该提交上创建匹配的标签。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')
@@ -153,7 +179,7 @@ git tag -a "v$version" -m "HALFTONE v$version"
 git push origin "v$version"
 ~~~
 
-两个平台都会核对版本、运行测试并验证程序截图中的版本号。两侧成功后，发布任务会检查压缩包、生成 SHA256SUMS 并创建对应的 GitHub Release。工作流使用 GitHub 内置的令牌。
+两个平台都会核对版本、运行测试并检查终端快照中的版本号。两个压缩包都包含四种语言的 README。两侧成功后，发布任务会检查压缩包、生成 SHA256SUMS 并创建对应的 GitHub Release。工作流使用 GitHub 内置的令牌。
 
 ## 致谢
 

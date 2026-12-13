@@ -151,10 +151,11 @@ fn replay() {
     let mut view = View {
         motion: 2,
         theme: 3,
+        rotate: true,
         ..View::default()
     };
     const FPS: usize = 30;
-    const FRAMES: usize = FPS * 4;
+    const FRAMES: usize = FPS * 5;
     for i in 0..4 * FRAMES {
         let elapsed = Duration::from_secs_f64(i as f64 / FPS as f64);
         let now = start + elapsed;
@@ -174,7 +175,11 @@ fn replay() {
             }
             stage.update(ui::build(w, h, &model, &view, "pixel"), !switch, now)
         }
-        canvas.draw(&stage.frame(now));
+        canvas.draw(
+            &stage
+                .frame(now)
+                .with_countdown((5 - (i % FRAMES) / FPS) as u64),
+        );
         wipe.apply(&mut canvas.rgb, width, now);
         std::hint::black_box(&canvas.rgb);
         timings.push(mark.elapsed().as_secs_f64() * 1000.);
@@ -216,4 +221,42 @@ fn version_is_visible_on_small_terminals() {
             "{line}"
         );
     }
+}
+
+#[test]
+fn countdown_fits_warnings_and_shows_the_next_page() {
+    let mut m = Model::demo(Duration::from_secs(1));
+    let mut v = View::default();
+    let footer = |w: usize, model: &Model, view: &View, seconds| {
+        let scene = ui::build(w, 24, model, view, "block").with_countdown(seconds);
+        let buf = glyph::render(scene, "block", "16");
+        buf.content[23 * w..]
+            .iter()
+            .map(|c| c.symbol())
+            .collect::<String>()
+    };
+    assert!(footer(144, &m, &v, 30).contains("r rotate"));
+    v.press('r');
+    for w in [72, 80, 87, 95, 111, 112, 144] {
+        let line = footer(w, &m, &v, 3600);
+        assert!(
+            line.contains("r auto 60:00") && line.contains("q quit"),
+            "{line}"
+        );
+        assert_eq!(line.contains("> compute"), w >= 112);
+    }
+    v.press('3');
+    assert!(footer(144, &m, &v, 7).contains("r auto 00:07 > overview"));
+    v.press(' ');
+    assert!(footer(72, &m, &v, 7).contains("r hold 00:07"));
+    v.press(' ');
+    v.press('?');
+    assert!(footer(72, &m, &v, 7).contains("r hold 00:07"));
+    v.press('?');
+    m.error = "long error ".repeat(12);
+    let line = footer(72, &m, &v, 7);
+    assert!(
+        line.contains("long error") && line.contains("q quit") && line.contains("r hold 00:07"),
+        "{line}"
+    );
 }
