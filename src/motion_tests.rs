@@ -1,0 +1,219 @@
+use super::*;
+use crate::ui::{Art, View};
+use std::time::{Duration, Instant};
+
+#[test]
+fn moves_between_samples() {
+    let dt = Duration::from_secs(1);
+    let mut model = Model::demo(dt);
+    let view = View {
+        motion: 1,
+        ..View::default()
+    };
+    let mut stage = motion::Stage::new(dt);
+    let t = Instant::now();
+    stage.update(ui::build(120, 40, &model, &view, "pixel"), false, t);
+    let point = |s: &ui::Scene, i| {
+        s.art
+            .iter()
+            .find_map(|a| match a {
+                Art::Plot(chart) => chart.point(i, 121),
+                _ => None,
+            })
+            .unwrap()
+            .0
+    };
+    let first = stage.frame(t);
+    let a = point(&first, 10);
+    let b = point(&first, 11);
+    model.push(data::demo(121));
+    stage.update(ui::build(120, 40, &model, &view, "pixel"), true, t);
+    for step in 0..=24 {
+        let fraction = step as f64 / 24.;
+        let frame = stage.frame(t + dt.mul_f64(fraction));
+        assert!((point(&frame, 10) - (a + (b - a) * fraction)).abs() < 1e-9);
+    }
+    assert!(!stage.active(t + dt));
+    assert_eq!(model.points.len(), data::HISTORY);
+    assert_eq!(model.current.unwrap().cpu, data::demo(121).cpu);
+}
+
+#[test]
+fn page_controls_and_transitions() {
+    let mut v = View::default();
+    for _ in 0..ui::THEME_NAMES.len() {
+        v.press('t')
+    }
+    assert_eq!(v.theme, 0);
+    v.press('T');
+    assert_eq!(v.theme, 11);
+    for key in "aa2r?".chars() {
+        v.press(key)
+    }
+    assert!(v.help && v.rotate && v.motion == 2 && v.screen == 1);
+    v.press('>');
+    assert_eq!(v.screen, 2);
+    assert!(!v.help);
+    let t = Instant::now();
+    let mut wipe = motion::Wipe::default();
+    wipe.begin(&[0; 1024], t);
+    let mut pixels = [1; 1024];
+    wipe.apply(&mut pixels, 64, t);
+    assert_eq!(pixels, [0; 1024]);
+    pixels.fill(1);
+    wipe.apply(&mut pixels, 64, t + Duration::from_millis(190));
+    assert!(pixels.contains(&0) && pixels.contains(&1));
+    pixels.fill(1);
+    wipe.apply(&mut pixels, 64, t + Duration::from_millis(380));
+    assert!(!wipe.active() && !pixels.contains(&0));
+}
+
+#[test]
+fn panels_fit_and_fallback() {
+    let dt = Duration::from_secs(1);
+    let mut model = Model::demo(dt);
+    for source in ["DEMO", "API"] {
+        if source == "API" {
+            let mut s = data::Sample::new("node", source);
+            s.cpu = Some(0.12);
+            s.wait = Some(0.02);
+            model = Model::default();
+            model.push(s);
+        }
+        for (w, h) in [
+            (72, 20),
+            (80, 24),
+            (96, 28),
+            (123, 37),
+            (152, 44),
+            (196, 58),
+        ] {
+            for (i, title) in ["MEMORY", "LOAD 1m", "DISK I/O", "PALETTE"]
+                .iter()
+                .enumerate()
+            {
+                for glyph in ["ascii", "block", "braille"] {
+                    let view = View {
+                        screen: i % 3,
+                        help: i == 3,
+                        motion: 2,
+                        ..View::default()
+                    };
+                    let b =
+                        glyph::render(ui::build(w, h, &model, &view, glyph), glyph, "truecolor");
+                    let text = b.content.iter().map(|c| c.symbol()).collect::<String>();
+                    assert!(text.contains(concat!("HALFTONE v", env!("CARGO_PKG_VERSION"))));
+                    assert!(text.contains(title), "{w}x{h} {title}");
+                    if glyph == "ascii" {
+                        assert!(text.is_ascii())
+                    }
+                    if i == 1 && source == "API" {
+                        assert!(text.contains("HOST HISTORY") && !text.contains("TEMP"))
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn frame_flags() {
+    assert!(Args::try_parse_from(["halftone", "--fps", "61"]).is_err());
+    assert!(
+        Args::try_parse_from([
+            "halftone", "--motion", "glow", "--view", "flow", "--theme", "iris", "--rotate", "5"
+        ])
+        .is_ok()
+    );
+    assert!(Args::try_parse_from(["halftone", "--rotate", "0"]).is_err())
+}
+
+// Reproducible CPU-side rendering test or PNG sequence for a demo video.
+// Run with --release and --ignored --nocapture. Set HALFTONE_FRAMES to an existing directory for export.
+#[test]
+#[ignore]
+fn replay() {
+    let out = std::env::var_os("HALFTONE_FRAMES").map(PathBuf::from);
+    let (width, height) = if out.is_some() {
+        (1440, 810)
+    } else {
+        (2560, 1440)
+    };
+    let mut canvas = pixel::Canvas::new(width, height).unwrap();
+    let (w, h) = canvas.layout();
+    let dt = Duration::from_secs(1);
+    let mut model = Model::demo(dt);
+    let mut stage = motion::Stage::new(dt);
+    let mut wipe = motion::Wipe::default();
+    let start = Instant::now();
+    let base = std::time::SystemTime::now();
+    let mut timings = vec![];
+    let mut view = View {
+        motion: 2,
+        theme: 3,
+        ..View::default()
+    };
+    const FPS: usize = 30;
+    const FRAMES: usize = FPS * 4;
+    for i in 0..4 * FRAMES {
+        let elapsed = Duration::from_secs_f64(i as f64 / FPS as f64);
+        let now = start + elapsed;
+        let mark = Instant::now();
+        if i % FPS == 0 {
+            let mut s = data::demo(121 + i / FPS);
+            s.at = now;
+            s.wall = base + elapsed;
+            model.push(s);
+            let switch = i % FRAMES == 0;
+            if switch {
+                view.screen = [0, 1, 2, 0][i / FRAMES];
+                view.theme = [3, 8, 9, 1][i / FRAMES];
+                if i > 0 {
+                    wipe.begin(&canvas.rgb, now)
+                }
+            }
+            stage.update(ui::build(w, h, &model, &view, "pixel"), !switch, now)
+        }
+        canvas.draw(&stage.frame(now));
+        wipe.apply(&mut canvas.rgb, width, now);
+        std::hint::black_box(&canvas.rgb);
+        timings.push(mark.elapsed().as_secs_f64() * 1000.);
+        if let Some(dir) = &out {
+            canvas.png(&dir.join(format!("{i:04}.png"))).unwrap()
+        }
+        if i % FRAMES == FRAMES - 1 {
+            timings.sort_by(f64::total_cmp);
+            eprintln!(
+                "{} {width}x{height} {FRAMES} frames, median {:.2} ms / p95 {:.2} ms",
+                ui::VIEWS[view.screen],
+                timings[FRAMES / 2],
+                timings[FRAMES * 95 / 100]
+            );
+            timings.clear()
+        }
+    }
+}
+
+#[test]
+fn version_is_visible_on_small_terminals() {
+    let mut model = Model::default();
+    let title = concat!("HALFTONE v", env!("CARGO_PKG_VERSION"));
+    for (w, h) in [(72, 20), (80, 24), (108, 30), (152, 44)] {
+        let mut s = data::demo(1);
+        s.node = "long-hostname-for-a-terminal-dashboard".into();
+        s.uptime = 2222 * 86400;
+        model.push(s);
+        let frame = ui::build(w, h, &model, &View::default(), "pixel");
+        let line = frame
+            .buf
+            .content
+            .chunks(w)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
+            .find(|r| r.contains(title))
+            .unwrap();
+        assert!(
+            line.contains("long-") && line.contains("  UP 2222d") && line.contains("DEMO"),
+            "{line}"
+        );
+    }
+}

@@ -1,0 +1,587 @@
+mod api;
+mod data;
+#[cfg(target_os = "linux")]
+mod fb;
+mod glyph;
+#[cfg(target_os = "linux")]
+mod local;
+mod motion;
+mod pixel;
+mod ui;
+
+#[cfg(target_os = "linux")]
+use anyhow::Context;
+#[cfg(not(target_os = "linux"))]
+use anyhow::bail;
+use anyhow::{Result, ensure};
+use clap::Parser;
+use crossterm::{
+    cursor,
+    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    execute,
+    terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use data::{Model, Sample};
+use ratatui::{
+    backend::{Backend, CrosstermBackend},
+    buffer::Buffer,
+};
+use std::{
+    io::{self, IsTerminal, Write},
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+#[derive(Parser, Clone)]
+#[command(
+    version,
+    about = "HALFTONE / Read-only PVE monitor for Linux consoles and SSH"
+)]
+struct Args {
+    /// Use synthetic data only
+    #[arg(long, conflicts_with = "url")]
+    demo: bool,
+    /// PVE base URL, e.g. https://pve.example:8006
+    #[arg(long, requires = "node")]
+    url: Option<String>,
+    #[arg(long, requires = "url")]
+    node: Option<String>,
+    /// Read user@realm!id=secret from file, otherwise use PVE_TOKEN
+    #[arg(long, requires = "url")]
+    token_file: Option<PathBuf>,
+    /// Trusted PEM root certificate
+    #[arg(long, requires = "url")]
+    ca: Option<PathBuf>,
+    /// Local NIC, repeat to aggregate
+    #[arg(long,conflicts_with_all=["demo","url"])]
+    iface: Vec<String>,
+    /// Local block device without /dev/, repeat to aggregate
+    #[arg(long,conflicts_with_all=["demo","url"])]
+    disk: Vec<String>,
+    /// Seconds, default 1 locally and 10 remotely
+    #[arg(long)]
+    interval: Option<f64>,
+    /// tty runs in the current terminal, fb draws directly on the current Linux VT
+    #[arg(long,default_value="tty",value_parser=["tty","fb"])]
+    display: String,
+    /// Read the current Linux VT mapping without drawing anything
+    #[arg(long)]
+    probe: bool,
+    /// Print the license for the embedded JetBrains Mono font
+    #[arg(long)]
+    font_license: bool,
+    #[arg(long,default_value="arcade",value_parser=ui::THEME_NAMES)]
+    theme: String,
+    /// Default smooth for fb and off for terminals
+    #[arg(long,value_parser=ui::MOTIONS)]
+    motion: Option<String>,
+    /// Animation target in frames/sec, default 24 for fb and 12 for tty
+    #[arg(long,value_parser=clap::value_parser!(u32).range(5..=60))]
+    fps: Option<u32>,
+    /// First dashboard page
+    #[arg(long,default_value="overview",value_parser=ui::VIEWS)]
+    view: String,
+    /// Cycle dashboard pages every N seconds
+    #[arg(long,value_parser=clap::value_parser!(u32).range(5..=3600))]
+    rotate: Option<u32>,
+    #[arg(long,default_value="gradient",value_parser=["gradient","dots","hatch"])]
+    mode: String,
+    #[arg(long,default_value="auto",value_parser=["auto","ascii","block","braille"])]
+    glyphs: String,
+    #[arg(long,default_value="auto",value_parser=["auto","16","256","truecolor","plain"])]
+    color: String,
+    /// Print a single terminal snapshot
+    #[arg(long)]
+    once: bool,
+    /// Save a pixel preview without accessing a display
+    #[arg(long)]
+    png: Option<PathBuf>,
+    /// Snapshot width in cells or PNG pixels
+    #[arg(long)]
+    width: Option<usize>,
+    #[arg(long)]
+    height: Option<usize>,
+}
+impl Args {
+    fn style(&self) -> (&str, &str) {
+        let term = std::env::var("TERM").unwrap_or_default();
+        let vt = cfg!(target_os = "linux") && term == "linux";
+        let depth = match self.color.as_str() {
+            "auto" if std::env::var_os("NO_COLOR").is_some() || !io::stdout().is_terminal() => {
+                "plain"
+            }
+            "auto" if vt => "16",
+            "auto" if term.contains("256") && std::env::var_os("COLORTERM").is_none() => "256",
+            "auto" => "truecolor",
+            s => s,
+        };
+        let glyph = match self.glyphs.as_str() {
+            "auto" if depth == "plain" => "ascii",
+            "auto" if vt => "block",
+            "auto" => "braille",
+            "braille" if depth == "plain" => "block",
+            s => s,
+        };
+        (glyph, depth)
+    }
+}
+enum Input {
+    Demo(usize),
+    Remote(Box<api::Remote>),
+    #[cfg(target_os = "linux")]
+    Local(Box<local::Local>),
+}
+impl Input {
+    fn new(a: &Args, _once: bool) -> Result<Self> {
+        if a.demo {
+            return Ok(Self::Demo(data::HISTORY));
+        }
+        if a.url.is_some() {
+            return Ok(Self::Remote(Box::new(api::Remote::new(a)?)));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            Ok(Self::Local(Box::new(local::Local::new(a, _once))))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            bail!("Use --demo or --url https://HOST:8006 --node NAME on this platform")
+        }
+    }
+    fn sample(&mut self) -> Result<Sample> {
+        match self {
+            Self::Demo(t) => {
+                let s = data::demo(*t);
+                *t += 1;
+                Ok(s)
+            }
+            Self::Remote(api) => api.sample(),
+            #[cfg(target_os = "linux")]
+            Self::Local(l) => l.sample(),
+        }
+    }
+}
+
+fn dimensions() -> (usize, usize) {
+    let (w, h) = terminal::size().unwrap_or((120, 36));
+    if w == 0 || h == 0 {
+        (120, 36)
+    } else {
+        ((w as usize).min(2048), (h as usize).min(512))
+    }
+}
+fn once(a: &Args, mut input: Input, mut m: Model, view: &ui::View) -> Result<()> {
+    if !a.demo {
+        if a.url.is_none() {
+            input.sample()?;
+            thread::sleep(Duration::from_millis(350));
+        }
+        m.push(input.sample()?);
+    }
+    if let Some(file) = &a.png {
+        let mut canvas = pixel::Canvas::new(a.width.unwrap_or(1920), a.height.unwrap_or(1080))?;
+        let (w, h) = canvas.layout();
+        canvas.draw(&ui::build(w, h, &m, view, "pixel"));
+        return canvas.png(file);
+    }
+    let (w, h) = dimensions();
+    let (w, h) = (a.width.unwrap_or(w), a.height.unwrap_or(h));
+    ensure!(
+        (1..=2048).contains(&w) && (1..=512).contains(&h),
+        "Invalid snapshot dimensions"
+    );
+    let (glyph, depth) = a.style();
+    let buffer = glyph::render(ui::build(w, h, &m, view, glyph), glyph, depth);
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    for row in buffer.content.chunks(w) {
+        let mut last = None;
+        for cell in row {
+            if depth != "plain" && last != Some((cell.fg, cell.bg)) {
+                use crossterm::style::{SetBackgroundColor, SetForegroundColor};
+                write!(
+                    out,
+                    "{}{}",
+                    SetForegroundColor(cell.fg.into()),
+                    SetBackgroundColor(cell.bg.into())
+                )?;
+                last = Some((cell.fg, cell.bg));
+            }
+            write!(out, "{}", cell.symbol())?;
+        }
+        if depth != "plain" {
+            write!(out, "\x1b[0m")?
+        }
+        writeln!(out)?;
+    }
+    out.flush()?;
+    Ok(())
+}
+
+struct TermGuard {
+    alternate: bool,
+}
+impl TermGuard {
+    fn init() -> Result<Self> {
+        terminal::enable_raw_mode()?;
+        let guard = Self {
+            alternate: std::env::var("TERM").unwrap_or_default() != "linux",
+        };
+        if guard.alternate {
+            execute!(io::stdout(), EnterAlternateScreen)?;
+        }
+        execute!(
+            io::stdout(),
+            cursor::Hide,
+            Clear(ClearType::All),
+            cursor::MoveTo(0, 0)
+        )?;
+        Ok(guard)
+    }
+}
+impl Drop for TermGuard {
+    fn drop(&mut self) {
+        let _ = execute!(io::stdout(), crossterm::style::ResetColor, cursor::Show);
+        if self.alternate {
+            let _ = execute!(io::stdout(), LeaveAlternateScreen);
+        } else {
+            let _ = execute!(io::stdout(), Clear(ClearType::All), cursor::MoveTo(0, 0));
+        }
+        let _ = terminal::disable_raw_mode();
+    }
+}
+
+fn interactive(
+    a: &Args,
+    mut input: Input,
+    mut m: Model,
+    mut view: ui::View,
+    dt: Duration,
+) -> Result<()> {
+    ensure!(
+        io::stdin().is_terminal() && io::stdout().is_terminal(),
+        "Use a terminal or --once"
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    #[cfg(unix)]
+    for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT, libc::SIGQUIT] {
+        signal_hook::flag::register(sig, stop.clone())?;
+    }
+    #[cfg(target_os = "linux")]
+    let mut display = if a.display == "fb" {
+        Some(fb::Display::new().context("Pixel mode unavailable. Use --display tty")?)
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    ensure!(a.display != "fb", "fbdev requires Linux");
+    let guard = TermGuard::init()?;
+    // Drop the graphics guard first so the VT is back in text mode before cleanup.
+    #[cfg(target_os = "linux")]
+    let mut display = display.take();
+    let (tx, rx) = mpsc::sync_channel(2);
+    let demo = a.demo;
+    thread::spawn(move || {
+        if demo {
+            thread::sleep(dt);
+        }
+        loop {
+            let now = Instant::now();
+            if tx.send(input.sample()).is_err() {
+                break;
+            }
+            thread::sleep(
+                dt.saturating_sub(now.elapsed())
+                    .max(Duration::from_millis(50)),
+            );
+        }
+    });
+    let (glyph, depth) = a.style();
+    let mut backend = CrosstermBackend::new(io::BufWriter::new(io::stdout()));
+    let mut prev: Option<Buffer> = None;
+    let mut frozen = None;
+    let fps = a.fps.unwrap_or(if a.display == "fb" { 24 } else { 12 });
+    let period = Duration::from_secs_f64(1. / fps as f64);
+    let cycle = Duration::from_secs(a.rotate.unwrap_or(30).into());
+    let mut rotate_at = Instant::now() + cycle;
+    let mut stage = motion::Stage::new(dt);
+    let mut wipe = motion::Wipe::default();
+    let mut deadline = Instant::now();
+    let mut dirty = true;
+    let mut reset = true;
+    let mut transition = false;
+    let mut active = false;
+    while !stop.load(Ordering::Relaxed) {
+        for msg in rx.try_iter() {
+            match msg {
+                Ok(s) => m.push(s),
+                Err(e) => m.error = data::clean(&e.to_string()),
+            }
+            if !view.paused {
+                dirty = true;
+            }
+        }
+        let now = Instant::now();
+        if view.rotate && !view.paused && !view.help && m.error.is_empty() && now >= rotate_at {
+            view.press('>');
+            rotate_at = now + cycle;
+            transition = true;
+            reset = true;
+            dirty = true;
+        }
+        if dirty || active && now >= deadline {
+            let model = frozen.as_ref().unwrap_or(&m);
+            let animate = view.motion > 0
+                && !view.paused
+                && model.error.is_empty()
+                && model.current.is_some();
+            if !animate {
+                wipe = motion::Wipe::default()
+            }
+            if dirty {
+                let (layout, kind) = (dimensions(), glyph);
+                #[cfg(target_os = "linux")]
+                let (layout, kind) = if let Some(fb) = &display {
+                    if transition && animate {
+                        wipe.begin(&fb.canvas.rgb, now)
+                    }
+                    (fb.canvas.layout(), "pixel")
+                } else {
+                    (layout, kind)
+                };
+                let mut scene = ui::build(layout.0, layout.1, model, &view, kind);
+                if !animate || view.help {
+                    scene.glow = None
+                }
+                stage.update(scene, animate && !view.help && !reset && !transition, now);
+                reset = false;
+                transition = false;
+            }
+            let scene = stage.frame(now);
+            if a.display == "tty" {
+                let w = scene.buf.area.width as usize;
+                let frame = glyph::render(scene, glyph, depth);
+                if let Some(ref old) = prev
+                    && old.area == frame.area
+                {
+                    backend.draw(old.diff(&frame).into_iter())?;
+                } else {
+                    backend.clear()?;
+                    backend.draw(
+                        frame
+                            .content
+                            .iter()
+                            .enumerate()
+                            .map(|(i, cell)| ((i % w) as u16, (i / w) as u16, cell)),
+                    )?;
+                }
+                Backend::flush(&mut backend)?;
+                prev = Some(frame);
+            } else {
+                #[cfg(target_os = "linux")]
+                if let Some(fb) = &mut display {
+                    fb.canvas.draw(&scene);
+                    wipe.apply(&mut fb.canvas.rgb, fb.canvas.w, now);
+                    fb.show()?;
+                }
+            }
+            // Skip late frames. Never build a backlog of work after a slow write.
+            active =
+                animate && (wipe.active() || !view.help && (view.motion == 2 || stage.active(now)));
+            deadline = if now < deadline || now.duration_since(deadline) >= period {
+                now + period
+            } else {
+                deadline + period
+            };
+            dirty = false;
+        }
+        let wait = if active {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(100))
+        } else {
+            Duration::from_millis(50)
+        };
+        if !event::poll(wait)? {
+            continue;
+        }
+        match event::read()? {
+            Event::Resize(_, _) => {
+                prev = None;
+                reset = true;
+                dirty = true
+            }
+            Event::Key(k) if k.kind != KeyEventKind::Release => {
+                if view.help && k.code == KeyCode::Esc {
+                    view.help = false;
+                    dirty = true;
+                    transition = true;
+                    reset = true;
+                    rotate_at = Instant::now() + cycle;
+                    continue;
+                }
+                if k.code == KeyCode::Esc
+                    || k.code == KeyCode::Char('q')
+                    || (k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('c'))
+                {
+                    break;
+                }
+                let c = match k.code {
+                    KeyCode::Char('T') => 'T',
+                    KeyCode::Char(c) => c.to_ascii_lowercase(),
+                    KeyCode::Tab | KeyCode::Right => '>',
+                    KeyCode::BackTab | KeyCode::Left => '<',
+                    _ => continue,
+                };
+                let old = view.clone();
+                view.press(c);
+                if c == ' ' {
+                    frozen = view.paused.then(|| m.clone());
+                }
+                if old != view {
+                    rotate_at = Instant::now() + cycle;
+                    transition = old.screen != view.screen
+                        || old.help != view.help
+                        || old.theme != view.theme
+                        || old.mode != view.mode;
+                    reset = true;
+                    dirty = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    #[cfg(target_os = "linux")]
+    drop(display);
+    drop(guard);
+    Ok(())
+}
+
+fn run() -> Result<()> {
+    let args = Args::parse();
+    if args.font_license {
+        print!("{}", include_str!("../assets/OFL.txt"));
+        return Ok(());
+    }
+    if args.probe {
+        #[cfg(target_os = "linux")]
+        fb::probe();
+        #[cfg(not(target_os = "linux"))]
+        println!("Run --probe on the local Linux console. This OS supports --display tty.");
+        return Ok(());
+    }
+    let secs = args
+        .interval
+        .unwrap_or(if args.url.is_some() { 10. } else { 1. });
+    ensure!(
+        (0.5..=300.).contains(&secs),
+        "--interval range is 0.5 to 300 seconds"
+    );
+    let dt = Duration::from_secs_f64(secs);
+    let snap = args.once || args.png.is_some() || !io::stdout().is_terminal();
+    ensure!(
+        args.display != "fb" || !snap,
+        "Use --display fb from a foreground console, without --once or --png"
+    );
+    ensure!(
+        snap || (args.width.is_none() && args.height.is_none()),
+        "Use --width/--height with --once or --png"
+    );
+    let source = Input::new(&args, snap)?;
+    let model = if args.demo {
+        Model::demo(dt)
+    } else {
+        Model::default()
+    };
+    let view = ui::View {
+        screen: ui::VIEWS.iter().position(|n| *n == args.view).unwrap(),
+        motion: args
+            .motion
+            .as_ref()
+            .map_or(usize::from(args.display == "fb"), |motion| {
+                ui::MOTIONS.iter().position(|n| *n == motion).unwrap()
+            }),
+        rotate: args.rotate.is_some(),
+        theme: ui::THEME_NAMES
+            .iter()
+            .position(|n| *n == args.theme)
+            .unwrap(),
+        mode: ui::MODES.iter().position(|n| *n == args.mode).unwrap(),
+        ..Default::default()
+    };
+    if snap {
+        once(&args, source, model, &view)
+    } else {
+        interactive(&args, source, model, view, dt)
+    }
+}
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("HALFTONE / {e:#}");
+        std::process::exit(1)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn layouts() {
+        let m = Model::demo(Duration::from_secs(1));
+        for (w, h) in [
+            (40, 12),
+            (72, 20),
+            (80, 24),
+            (96, 32),
+            (106, 36),
+            (122, 39),
+            (144, 46),
+            (196, 56),
+            (240, 72),
+        ] {
+            for glyph in ["braille", "block", "ascii"] {
+                let b = glyph::render(
+                    ui::build(w, h, &m, &ui::View::default(), glyph),
+                    glyph,
+                    "truecolor",
+                );
+                let text = b.content.iter().map(|c| c.symbol()).collect::<String>();
+                if w >= 72 {
+                    for name in [
+                        "DEMO",
+                        "MEMORY",
+                        "CPU",
+                        "DISK I/O",
+                        "NETWORK",
+                        "STORAGE",
+                        "GUESTS",
+                        "render-01",
+                    ] {
+                        assert!(text.contains(name), "{w}x{h} {glyph} missing {name}");
+                    }
+                }
+                assert_eq!(b.content.len(), w * h);
+                if glyph == "ascii" {
+                    assert!(text.is_ascii());
+                }
+            }
+        }
+    }
+    #[test]
+    fn history() {
+        let mut m = Model::demo(Duration::from_secs(1));
+        m.push(data::demo(121));
+        assert_eq!(m.points.len(), 121);
+        let mut v = ui::View::default();
+        for c in "tdsn ".chars() {
+            v.press(c)
+        }
+        assert!(v.paused && v.mem_sort && v.theme == 1 && v.page == 1 && v.mode == 1);
+    }
+}
+#[cfg(test)]
+mod motion_tests;

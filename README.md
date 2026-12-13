@@ -1,0 +1,160 @@
+# HALFTONE · Proxmox VE
+
+A read-only Rust dashboard for Linux consoles, SSH and direct-attached displays. Dithered charts, per-thread heatmaps and duplex I/O, with optional motion.
+
+![Animated dashboard using synthetic measurements](preview/motion.gif)
+
+[总览](preview/1080p.png) · [逐线程热图](preview/compute.png) · [双向流量](preview/flow.png) · [快捷键](#快捷键) · [远程查看](#windows-演示和远程查看)
+
+HALFTONE 是一个 Rust 编写的只读监控看板。适合在 Proxmox VE 主机的直连显示器上长期展示，也能在 SSH 终端或 Windows Terminal 运行。预览图只含程序生成的模拟指标，GIF 已降帧以便网页播放。
+
+## 快速开始
+
+从 [GitHub Releases](https://github.com/retronew/halftone-pve/releases/latest) 下载与你的系统匹配的程序。也可在下方自行构建。请用同一发行页上的 SHA256SUMS 核对下载文件。
+
+| 平台 | 压缩包 | 解压后在终端试用 |
+| --- | --- | --- |
+| Proxmox VE / Linux x86-64 | linux-x86_64-musl.tar.gz | `./halftone --demo --motion glow --theme neon` |
+| Windows x86-64 | windows-x86_64.zip | `.\halftone.exe --demo --motion glow --theme neon` |
+
+左上角显示当前进程版本，与启动该进程的可执行文件的 `--version` 一致。替换程序后需要退出旧进程并重新启动。
+
+### 从源码快速试用
+
+安装 Rust 1.94 或更高版本，使用 Cargo 构建。首次试用无需连接 PVE。
+
+~~~sh
+git clone https://github.com/retronew/halftone-pve.git
+cd halftone-pve
+cargo build --release --locked
+cargo run --release --locked -- --demo --theme neon --motion glow --rotate 20
+~~~
+
+按 **1 / 2 / 3** 切页，**a** 切换动效，**t** 换色，**?** 显示主题与按键，**q** 退出。Linux 上直接运行 `./target/release/halftone` 读取本机指标。
+
+## 在显卡直连的 PVE 机器上运行
+
+下载并解压 Linux 发行包、在 Linux x86-64 机器构建，或按[从源码构建](#从源码构建)中的 Docker 命令生成静态可执行文件。将 Linux 程序复制到 PVE 并命名为 halftone。在直连显示器上登录，进入文件所在目录。目标主机无需安装桌面、Rust 工具链或额外服务。
+
+~~~sh
+chmod +x ./halftone
+./halftone --probe
+~~~
+
+根据输出选择显示方式。
+
+| 检测输出 | 实时看板命令 | 效果 |
+| --- | --- | --- |
+| 出现 tty1 → /dev/fb0 等映射，并显示 Read-only check passed | `./halftone --display fb` | 利用当前帧缓冲按像素绘制，内置字体、细点阵与斜纹 |
+| 提示 Use --display tty 或通过 SSH 登录 | `./halftone` | Linux 文字控制台默认用 16 色方块，现代 SSH 终端可用更细的点阵 |
+| 符号显示不全 | `./halftone --glyphs ascii --color 16` | 使用基础字符 |
+
+**先看视觉效果**可以运行 `./halftone --display fb --demo` 或 `./halftone --demo`。黄色 DEMO 代表模拟数据。去掉 --demo 才是本机采集。按 **q** 退出。程序不会因未连上 PVE 而自动显示模拟值。
+
+--probe 仅读取当前 VT 和 fbdev 参数，不写屏、不请求 PVE。它无法保证实际写权限。若显示设备不支持写入或不对宿主机开放，可直接使用终端模式。显卡已直通虚拟机且宿主机不再控制该输出口时，本程序不会从虚拟机夺回控制权。
+
+### 直连屏工作方式
+
+- 使用 [Linux framebuffer](https://docs.kernel.org/fb/api.html) 当前分辨率软件绘制。要求本机活动的 /dev/ttyN 和映射的可写 /dev/fbN，支持 16、24、32 位 packed true-color，最小 640 × 400。没有安装图形桌面的依赖。不要在 SSH、tmux 或串口中启动 fb 模式。
+- 进入像素模式时临时将当前 VT 置为图形显示，按 q、Esc、Ctrl+C 或正常终止时恢复文字显示。此模式不更改显示器分辨率，不使用 DRM 独占模式。正常退出后再切换 VT。请避免强制杀死进程，SIGKILL 无法执行恢复代码。
+- 如果 --probe 报错或看到颜色异常，先回文字控制台运行 `./halftone --display tty`。不要为运行看板解绑 GPU、停用其他图形服务或对设备开放全局写权限。
+
+## 动效和轮播
+
+建议在直连显示器试用霓虹主题和流光。希望持续显示总览时去掉 --rotate 20。
+
+~~~sh
+./halftone --display fb --motion glow --theme neon --fps 30 --rotate 20
+./halftone --display fb --motion smooth --view compute --theme acid --fps 24
+./halftone --display fb --motion off --view flow --theme iris
+~~~
+
+- off 只在新数据、按键、尺寸改变或轮播时重画。smooth 让历史曲线连续移动，柱形和进度条缓动，像素模式切页、切主题有点阵过渡。glow 再叠加曲线扫光、环形高光和热图扫光。扫光是视觉效果，不表示告警或负载高低。
+- --display fb 默认 smooth，目标 24 帧/秒。普通终端默认 off，打开动效时目标 12 帧/秒。--fps 可设 5 到 60，按设备性能调整。Linux 文字控制台颜色、图形精度有限，优先使用 fb。SSH 的动态刷新会消耗额外带宽。
+- 动效只改变绘制。数值按真实采样更新，曲线向最新点滚动，最长过渡 2 秒。--interval 控制数据采样间隔，--fps 不改变采样或 pvesh 请求频率。写屏慢时跳过落后的帧。帧缓冲不保证垂直同步。
+- 默认不轮播。--rotate N 开启 5 到 3600 秒间隔的轮播，未传此参数时按 r 使用 30 秒。暂停、帮助页和 STALE 状态下不翻页。按键设置仅本次有效。
+- 任一页面都可按 ? 查看 12 套配色。可传入 --theme arcade、lagoon、ember、neon、phosphor、sakura、glacier、amber、acid、iris、mono 或 crimson。16 色终端下某些色彩会相近。
+
+| 页面 | 主要指标 |
+| --- | --- |
+| 1 · overview | 主机、网络、磁盘、来宾及存储总览 |
+| 2 · compute | 逻辑 CPU 热力图，每行一线程，从左到右由旧到新，右侧给出当前值。窄屏用 n 翻页。附 1 分钟负载曲线、I/O 等待和温度趋势。没有温度时改为内存，远程 API 显示主机各项占用率热力图 |
+| 3 · flow | 网络收发和磁盘读写使用镜像曲线，上方接收或读，下方发送或写。两侧共用纵轴。PEAK 与 MEAN 分别为有效样本的最高值和算术平均值。空间足够并有至少两笔有效读数时显示 P95 和直方图，横轴为从 0 到图表上限的速率，柱高表示各区间的相对样本数 |
+
+启动时真实数据从空白历史开始积累，最多保留 121 个点。缺失指标显示空白或 --。演示模式预填历史。
+
+## 数据来自哪里
+
+- 本机每秒读取 Linux 的 /proc 和 /sys。CPU 大字显示忙碌比例，默认 arcade 配色中蓝色是 user + nice，紫色是 system、irq、softirq 与 steal，WAIT 单列。LOAD 是 1、5、15 分钟负载。温度只在发现兼容的 CPU 传感器时显示。内存使用量为 MemTotal 减 MemAvailable。
+- 顶部 LOCAL 表示检测到 /usr/bin/pvesh。独立线程只执行 `pvesh get /cluster/resources --output-format json`，单次最多等待 7 秒，两次请求间隔 10 秒。仅展示当前节点的 VM、LXC 和存储，排除模板。[pvesh 本地调用需要 root](https://github.com/proxmox/pve-docs/blob/master/pvesh.adoc)。建议在已有权限的控制台运行，或使用下方只读 API。
+- 顶部 LINUX 表示没有检测到 pvesh，仍会展示真实主机数据。没有来宾时本机显示逻辑 CPU。查询失败会提示错误及缓存时长。存储根分区与某个 PVE 存储可能来自同一底层设备，不要合计。
+- 网络默认优先物理口，找不到时尝试默认 IPv4 路由接口。磁盘选常见整盘设备，跳过分区和多数叠加设备。可用 `ip -br link` 和 `lsblk -d -o NAME,TYPE,SIZE` 查看设备名称。重复指定的不同设备会合计，避免同时选择同一流量经过的网桥和物理口。
+- 吞吐量首次需要两次采样。图表保留最近 121 个样本。scale 是 CPU 纵轴上限，总览的 peak 是当前时间窗内两个方向相加的最高速率。磁盘每列取对应区间读写之和最高的样本。容量达到 85% 和 95% 时进度条分别变橙、变红。
+
+~~~sh
+./halftone --iface eno1 --disk nvme0n1 --disk nvme1n1 --interval 2
+./halftone --once --width 120 --height 36
+./halftone --demo --png preview.png --width 1920 --height 1080
+~~~
+
+## Windows 演示和远程查看
+
+在 Windows Terminal 中运行 `.\target\release\halftone.exe --demo --motion glow`。最小 72 列 × 20 行，推荐 144 × 46。窗口太窄时部分文本会缩短，列表自动分页。Windows 版可使用远程模式，不采集本机 Windows 数据。
+
+~~~powershell
+.\target\release\halftone.exe --url https://pve.example.com:8006 --node pve01 --token-file .\pve.token --ca .\pve-root-ca.pem
+~~~
+
+- 将示例地址和节点名替换为实际值。令牌文件仅运行账户可读，内容为单行 `user@realm!id=secret`，也支持 PVE_TOKEN 环境变量。使用具有相应资源只读权限的专用用户和令牌。启用权限分离时实际权限取两者交集，参阅 [PVE 权限文档](https://github.com/proxmox/pve-docs/blob/master/pveum.adoc)。
+- 只走 HTTPS，验证主机名和证书，禁用重定向。--ca 指向单张 PEM 根证书，使用程序内置信任库能验证的公有证书时可省略。Linux 远程用法相同，把可执行文件换为 ./halftone。
+- 顶部 API 表示每 10 秒读取 [节点状态](https://github.com/proxmox/pve-manager/blob/master/PVE/API2/Nodes.pm)和[集群资源](https://github.com/proxmox/pve-manager/blob/master/PVE/API2/Cluster.pm)。CPU 图为 BUSY 与 WAIT。网络和磁盘标注 guests，统计连续运行且可见来宾的累计字节差值，包含内部通信，与物理端口和物理盘的吞吐量有差异。远程不显示逐核数据和温度。断线时显示错误并重试，已有画面会标为 STALE。
+
+## 快捷键
+
+| 键 | 功能 |
+| --- | --- |
+| q / Esc / Ctrl+C | 退出看板。帮助页按 Esc 返回 |
+| 1 / 2 / 3，Tab / Shift+Tab，左右方向键 | 选择页面，向前或向后切换 |
+| a | 关闭 → 平滑 → 流光，循环切换 |
+| t / Shift+T | 下一套或上一套主题 |
+| ? / h | 帮助和主题色卡 |
+| r | 启停自动轮播 |
+| d | 细点阵和像素模式下切换渐变、点阵、斜纹 |
+| c | 来宾列表和逻辑 CPU 视图切换，仅本机 |
+| n | 下一页，总览的来宾与存储分别循环，计算页切换 CPU 线程 |
+| s | 按来宾 CPU 或内存使用量排序 |
+| 空格 | 冻结或恢复画面，后台继续采样 |
+
+## 验证与离屏预览
+
+`cargo test --release --locked` 运行适用于当前平台的测试，包括曲线插值、切页和小窗口降级。使用以下命令测试 2560 × 1440 的离屏绘图耗时，结果不含显卡写屏。
+
+~~~sh
+cargo test --release --locked replay -- --ignored --nocapture
+~~~
+
+将 HALFTONE_FRAMES 环境变量设为已有空目录，运行相同测试可以导出 480 张 1440 × 810 的演示 PNG。按 30 帧/秒播放可预览切页和配色。发布截图时请使用 --demo，真实看板可能包含节点名、设备名和来宾信息。
+
+## 从源码构建
+
+在仓库根目录执行 `cargo test --locked --release` 和 `cargo build --locked --release`。产物在 target/release。Windows 工具链默认生成 Windows 可执行文件。可在 Windows PowerShell 中通过已有 Docker 环境构建同样的 Linux 静态版本。
+
+~~~powershell
+docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.94-alpine sh -ec 'cargo build --locked --release && cp /tmp/build/release/halftone /src/halftone-linux'
+~~~
+
+## 发布版本
+
+[Release 工作流](.github/workflows/release.yml) 只在推送 `v主版本.次版本.修订号` 形式的 Git 标签时运行，例如 `v0.3.1`。发布前更新 Cargo.toml、Cargo.lock 和版本说明，提交并推送代码，再在该提交上创建匹配的标签。
+
+~~~sh
+version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')
+git tag -a "v$version" -m "HALFTONE v$version"
+git push origin "v$version"
+~~~
+
+两个平台都会核对版本、运行测试并验证程序截图中的版本号。两侧成功后，发布任务会检查压缩包、生成 SHA256SUMS 并创建对应的 GitHub Release。工作流使用 GitHub 内置的令牌。
+
+## 致谢
+
+终端使用 Ratatui 和 Crossterm。视觉参考 [Dither Kit](https://www.tripwire.sh/dither-kit)。像素版内嵌 [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) 字体，许可见 assets/OFL.txt 或 --font-license。第三方依赖许可见 THIRD-PARTY.txt。
