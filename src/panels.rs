@@ -3,61 +3,120 @@ use super::*;
 type Metric = fn(&Point) -> Option<f64>;
 
 impl Scene {
-    pub(super) fn loop_panel(&mut self, r: Area, m: &Model, s: &Sample, c: &[u32; 6]) {
+    pub(super) fn loop_panel(&mut self, r: Area, m: &Model, s: &Sample, v: &View, c: &[u32; 6]) {
         let Area { x, y, w, h } = r;
-        let image = if w < 85 || h < 19 {
-            r
+        let gap = if w >= 116 {
+            5
+        } else if w >= 85 {
+            3
         } else {
-            let gap = if w >= 116 { 5 } else { 3 };
-            let rw = (2 * h).min(w * 54 / 100).max(w * 42 / 100);
-            let left = w - rw - gap;
-            let body = h - 2;
-            let first = body * 38 / 100;
-            let second = body * 34 / 100;
-            let third = body - first - second;
-            self.cpu(
-                Area {
-                    x,
-                    y,
-                    w: left,
-                    h: first,
-                },
-                s,
-                m,
-                c,
-            );
-            self.rule(x, y + first, left);
-            self.memory(
-                Area {
-                    x,
-                    y: y + first + 1,
-                    w: left,
-                    h: second,
-                },
-                s,
-                c,
-            );
-            self.rule(x, y + first + second + 1, left);
-            self.io(
-                Area {
-                    x,
-                    y: y + h - third,
-                    w: left,
-                    h: third,
-                },
-                s,
-                m,
-                [c[2], c[3]],
-                false,
-            );
-            Area {
-                x: x + left + gap,
-                y,
-                w: rw,
-                h,
-            }
+            2
         };
-        self.player_slot = Some(image);
+        // Reserve the same square for every clip. Even an 80x24 VT has room for charts.
+        let rw = (2 * h).clamp(w * 42 / 100, w * 54 / 100).min(w - gap - 34);
+        let left = w - rw - gap;
+        self.player_slot = Some(Area {
+            x: x + left + gap,
+            y,
+            w: rw,
+            h,
+        });
+        let slot = |row, height| Area {
+            x,
+            y: y + row,
+            w: left,
+            h: height,
+        };
+        let detail = View {
+            page: v.panel_page,
+            ..v.clone()
+        };
+        match v.panel {
+            1 if left >= 66 => self.compute(slot(0, h), m, s, &detail, c),
+            1 => {
+                self.history(slot(0, h - 3), m, s, &detail, c);
+                self.rule(x, y + h - 3, left);
+                self.tag(
+                    x,
+                    y + h - 2,
+                    "LOAD",
+                    s.load
+                        .first()
+                        .map_or_else(|| "--".into(), |v| format!("{v:.2}")),
+                    c[0],
+                );
+                self.right(
+                    x + left,
+                    y + h - 2,
+                    format!("I/O WAIT  {}", pct(s.wait)),
+                    c[1],
+                );
+                self.tag(x, y + h - 1, "CPU", pct(s.cpu), c[0]);
+                if let Some(t) = s.temp {
+                    self.right(x + left, y + h - 1, format!("TEMP  {t:.1} C"), c[4]);
+                } else {
+                    self.right(
+                        x + left,
+                        y + h - 1,
+                        format!("RAM  {}", pct(s.ram.and_then(ratio))),
+                        c[2],
+                    );
+                }
+            }
+            2 if left >= 62 => self.flow(slot(0, h), m, s, c),
+            2 => {
+                self.io(slot(0, h / 2), s, m, [c[2], c[3]], false);
+                self.rule(x, y + h / 2, left);
+                self.io(slot(h / 2 + 1, h - h / 2 - 1), s, m, [c[4], c[5]], true);
+            }
+            3 => {
+                let storage = (s.inv.pools.len() * 2 + 1).clamp(5, h / 2);
+                let cut = h - storage - 1;
+                let guest_rows = s.inv.guests.len() + 2;
+                if !v.cores
+                    && !s.inv.guests.is_empty()
+                    && !s.cores.is_empty()
+                    && cut >= guest_rows + 5
+                {
+                    self.guests(slot(0, guest_rows), s, &detail, c);
+                    self.rule(x, y + guest_rows, left);
+                    self.guests(
+                        slot(guest_rows + 1, cut - guest_rows - 1),
+                        s,
+                        &View {
+                            cores: true,
+                            ..detail.clone()
+                        },
+                        c,
+                    );
+                } else {
+                    self.guests(slot(0, cut), s, &detail, c);
+                }
+                self.rule(x, y + cut, left);
+                let lower = slot(cut + 1, storage);
+                if s.inv.pools.is_empty() {
+                    self.io(lower, s, m, [c[4], c[5]], true);
+                } else {
+                    self.storage(lower, s, &detail, c);
+                }
+            }
+            _ => {
+                let body = h - 2;
+                let first = body * 38 / 100;
+                let second = (body * 34 / 100).max(5);
+                self.cpu(slot(0, first), s, m, c);
+                self.rule(x, y + first, left);
+                self.memory(slot(first + 1, second), s, c);
+                self.rule(x, y + first + second + 1, left);
+                self.io(
+                    slot(first + second + 2, body - first - second),
+                    s,
+                    m,
+                    [c[2], c[3]],
+                    false,
+                );
+            }
+        }
     }
 
     pub fn with_player(mut self, player: Option<&crate::loops::Player>, v: &View) -> Self {
@@ -76,12 +135,17 @@ impl Scene {
             } else {
                 1
             };
-            let start = x + w - step * sprite.count;
+            let dots = if w >= sprite.count + 15 {
+                sprite.count
+            } else {
+                0
+            };
+            let start = x + w - step * dots;
             let room = start.saturating_sub(x + 17);
             if room >= 6 {
                 self.put(x + 16, y, clip(&p.title, room), MUTED);
             }
-            for i in 0..sprite.count {
+            for i in 0..dots {
                 self.art.push(Art::Dot(
                     Area {
                         x: start + i * step,
@@ -114,10 +178,25 @@ impl Scene {
         self.right(r.end(), y, THEME_NAMES[v.theme], c[0]);
         let dy = if h >= 33 { 2 } else { 1 };
         for (i, (key, label)) in [
-            ("1 2 3", "Overview / Compute / Flow"),
-            ("Tab <>", "Change view"),
-            ("a", "Off / Smooth / Glow"),
-            ("r", "Rotate pages / MM:SS"),
+            if v.player {
+                ("1-4", "Left panel")
+            } else {
+                ("1 2 3", "Overview / Compute / Flow")
+            },
+            if v.player {
+                ("Tab <>", "Change clip")
+            } else {
+                ("Tab <>", "Change view")
+            },
+            ("a / x", "Motion / Prism colors"),
+            (
+                "r",
+                if v.player {
+                    "Rotate left / MM:SS"
+                } else {
+                    "Rotate pages / MM:SS"
+                },
+            ),
             ("t T", "Next / previous palette"),
             ("d", "Dither pattern"),
             ("space", "Pause / resume"),
@@ -156,12 +235,8 @@ impl Scene {
         }
     }
 
-    pub(super) fn compute(&mut self, r: Area, m: &Model, s: &Sample, v: &View, c: &[u32; 6]) {
-        let Area { x, y, w, h } = r;
-        let gap = if w >= 100 { 5 } else { 3 };
-        let left = w * 61 / 100;
-        let rx = x + left + gap;
-        let rw = r.end() - rx;
+    fn history(&mut self, r: Area, m: &Model, s: &Sample, v: &View, c: &[u32; 6]) {
+        let Area { x, y, w: left, h } = r;
         let mut rows = vec![];
         let max_rows = h - 3;
         let (cores, page) = pages(&s.cores, v.page, max_rows);
@@ -188,7 +263,11 @@ impl Scene {
         self.right(
             x + left,
             y,
-            format!("{} pts   0 - 100%", m.points.len()),
+            if left < 40 {
+                format!("{} pts", m.points.len())
+            } else {
+                format!("{} pts   0 - 100%", m.points.len())
+            },
             MUTED,
         );
         if remote {
@@ -254,6 +333,15 @@ impl Scene {
             colors: [c[0], c[2], c[4]],
             offset: 0.,
         }));
+    }
+
+    pub(super) fn compute(&mut self, r: Area, m: &Model, s: &Sample, v: &View, c: &[u32; 6]) {
+        let Area { x, y, w, h } = r;
+        let gap = if w >= 100 { 5 } else { 3 };
+        let left = w * 61 / 100;
+        let rx = x + left + gap;
+        let rw = r.end() - rx;
+        self.history(Area { w: left, ..r }, m, s, v, c);
         let temp = s.temp.is_some();
         for i in 0..3 {
             let yy = y + h * i / 3;

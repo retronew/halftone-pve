@@ -136,7 +136,8 @@ chmod +x ./halftone
 | --- | --- |
 | q / Esc / Ctrl+C | 退出儀表板。說明頁按 Esc 返回 |
 | 1 / 2 / 3，Tab / Shift+Tab，左右方向鍵 | 選擇頁面，向前或向後切換 |
-| a | 關閉 → 平滑 → 流光，迴圈切換 |
+| a | 關閉 → 平滑 → 流光 → 炫彩，循環切換 |
+| x | 切換炫彩模式，再按一次回到先前的動畫效果 |
 | t / Shift+T | 下一套或上一套主題 |
 | ? / h | 說明與主題色卡 |
 | r | 開關自動輪播和底部狀態列倒數計時 |
@@ -155,7 +156,11 @@ chmod +x ./halftone
 cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 clip2.mp4
 ~~~
 
-在程式旁放一個 `.loops` 檔案，按 **e** 開啟，左右鍵切換片段，空白鍵暫停，**e** 或 **Esc** 返回。也可用 `./halftone --loops my-pack.loops` 直接開啟指定檔案。畫面上會顯示檔名。播放時暫停一般輪播，主機仍會持續取樣。
+在程式旁放一個 `.loops` 檔案，按 **e** 開啟，左右鍵切換片段，空白鍵暫停，**e** 或 **Esc** 返回。也可用 `./halftone --loops my-pack.loops` 直接開啟指定檔案。畫面上會顯示檔名。播放時按 **r** 讓左側依原間隔輪播，按 **1–4** 選擇總覽、CPU 熱圖、網路與磁碟、來賓與儲存。主儀表板保留原頁及剩餘時間。左側切頁不會影響影片，空白鍵可暫停兩側。
+
+`--motion prism` 讓圖表與動畫的色彩快速流動，文字和警示保留原色。一般終端採用分段漸層以降低傳輸量，使用 SSH 時建議先試 `--fps 12`。
+
+使用 `./halftone --demo --benchmark --motion prism --rotate 5` 測試離屏繪製效能，加上 `--loops my-pack.loops` 可測試播放器。預設模擬 2560×1440、25 fps，預熱 25 幀後報告 500 幀的耗時百分位數與超時幀數。測試略過個人設定、PVE 取樣與實際螢幕輸出。
 
 轉換工具取每段影片的前 10 秒，最多 24 段，合併連續重複影格後總計最多 240 格。適合白底無聲短片。播放時不需要 FFmpeg。發行套件僅含播放器，不含使用者素材。
 
@@ -179,7 +184,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## 發佈版本
 
-[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修訂號` 形式的 Git 標籤時執行，例如 `v0.3.3`。以下發布命令需要 jq。釋出前更新 Cargo.toml、Cargo.lock 和版本說明，提交併推送程式碼，再在該提交上建立匹配的標籤。
+[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修訂號` 形式的 Git 標籤時執行，例如 `v0.3.4`。以下發布命令需要 jq。釋出前更新 Cargo.toml、Cargo.lock 和版本說明，提交併推送程式碼，再在該提交上建立匹配的標籤。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

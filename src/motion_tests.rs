@@ -118,6 +118,9 @@ fn panels_fit_and_fallback() {
 
 #[test]
 fn frame_flags() {
+    assert!(Args::try_parse_from(["app", "--demo", "--benchmark"]).is_ok());
+    assert!(Args::try_parse_from(["app", "--benchmark"]).is_err());
+    assert!(Args::try_parse_from(["app", "--demo", "--benchmark", "--display", "fb"]).is_err());
     assert!(Args::try_parse_from(["halftone", "--fps", "61"]).is_err());
     assert!(
         Args::try_parse_from([
@@ -259,4 +262,130 @@ fn countdown_fits_warnings_and_shows_the_next_page() {
         line.contains("long error") && line.contains("q quit") && line.contains("r hold 00:07"),
         "{line}"
     );
+}
+
+#[test]
+fn player_panels_rotate_without_changing_dashboard_or_clip_slot() {
+    let m = Model::demo(Duration::from_secs(1));
+    for (w, h) in [
+        (72, 20),
+        (80, 24),
+        (96, 28),
+        (118, 38),
+        (144, 42),
+        (152, 44),
+        (196, 58),
+    ] {
+        let mut v = View {
+            player: true,
+            rotate: true,
+            motion: ui::PRISM,
+            screen: 2,
+            page: 3,
+            ..View::default()
+        };
+        let slot = ui::build(w, h, &m, &v, "pixel").player_slot.unwrap();
+        for (i, label) in ["MEMORY", "CPU THREADS", "DISK I/O", "STORAGE"]
+            .iter()
+            .enumerate()
+        {
+            let scene = ui::build(w, h, &m, &v, "ascii").with_countdown(12);
+            let r = scene.player_slot.unwrap();
+            assert_eq!((r.x, r.y, r.w, r.h), (slot.x, slot.y, slot.w, slot.h));
+            let frame = glyph::render(scene, "ascii", "truecolor");
+            let text = frame
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(text.contains(label), "{w}x{h} {label}");
+            assert!(text.contains("r auto 00:12"));
+            if w >= 112 {
+                assert!(text.contains(&format!("> {}", ui::PANELS[(i + 1) % 4])));
+            }
+            assert!(v.player && v.screen == 2 && v.page == 3 && v.panel == i);
+            v.advance();
+        }
+        assert_eq!(v.panel, 0);
+        v.press('4');
+        assert!(v.player && v.panel == 3 && v.screen == 2);
+        v.press('n');
+        assert_eq!((v.panel_page, v.page), (1, 3));
+        v.press(' ');
+        let scene = ui::build(w, h, &m, &v, "ascii").with_countdown(7);
+        let text = scene
+            .buf
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains("r hold 00:07"));
+    }
+}
+
+#[test]
+fn left_wipe_does_not_replace_video_pixels() {
+    let now = Instant::now();
+    let mut wipe = motion::Wipe::default();
+    wipe.begin(&[0; 1024], now);
+    wipe.limit(29);
+    for dt in [0, 120, 240, 380] {
+        let mut pixels = [1; 1024];
+        wipe.apply(&mut pixels, 64, now + Duration::from_millis(dt));
+        assert!(
+            pixels
+                .chunks_exact(64)
+                .all(|row| row[29..].iter().all(|&p| p == 1))
+        );
+        if dt == 0 {
+            assert_eq!(pixels[28], 0);
+        }
+    }
+}
+
+#[test]
+fn prism_animates_without_new_metrics_and_preserves_labels() {
+    let m = Model::demo(Duration::from_secs(1));
+    let mut v = View {
+        motion: 1,
+        ..Default::default()
+    };
+    v.press('x');
+    assert_eq!(v.motion, ui::PRISM);
+    let mut stage = motion::Stage::new(Duration::from_secs(1));
+    let t = Instant::now();
+    stage.update(ui::build(144, 40, &m, &v, "braille"), false, t);
+    let mut canvas = pixel::Canvas::new(960, 540).unwrap();
+    let a = stage.frame(t);
+    let b = stage.frame(t + Duration::from_millis(240));
+    assert_eq!(a.buf, b.buf);
+    canvas.draw(&a);
+    let first = canvas.rgb.clone();
+    canvas.draw(&b);
+    assert!(
+        first
+            .iter()
+            .zip(&canvas.rgb)
+            .filter(|(a, b)| a != b)
+            .count()
+            > 10000
+    );
+    let a = glyph::render(a, "braille", "truecolor");
+    let b = glyph::render(b, "braille", "truecolor");
+    assert!(
+        a.content
+            .iter()
+            .zip(&b.content)
+            .filter(|(a, b)| a.fg != b.fg)
+            .count()
+            > 100
+    );
+    v.press('x');
+    assert_eq!(v.motion, 1);
+    v.press('a');
+    v.press('a');
+    assert_eq!(v.motion, ui::PRISM);
+    v.press('a');
+    assert_eq!(v.motion, 0);
+    assert!(Args::try_parse_from(["app", "--motion", "prism"]).is_ok());
 }

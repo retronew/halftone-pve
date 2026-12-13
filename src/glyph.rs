@@ -1,4 +1,4 @@
-use crate::ui::*;
+use crate::{motion::Prism, ui::*};
 use ratatui::{buffer::Buffer, style::Color};
 
 fn dot(buf: &mut Buffer, x: usize, y: usize, ch: char, fg: u32, bg: u32) {
@@ -10,7 +10,14 @@ const BITS: [[u8; 2]; 4] = [[1, 8], [2, 16], [4, 32], [64, 128]];
 fn braille(b: u8) -> char {
     char::from_u32(0x2800 + b as u32).unwrap()
 }
-fn graph(buf: &mut Buffer, p: &Chart, mode: usize, glyph: &str, glow: Option<f64>) {
+fn graph(
+    buf: &mut Buffer,
+    p: &Chart,
+    mode: usize,
+    glyph: &str,
+    glow: Option<f64>,
+    prism: Option<Prism>,
+) {
     let Area { x, y, w, h } = p.rect;
     let [a, b] = p.colors;
     let stride = if w >= 43 { 3 } else { 2 };
@@ -34,6 +41,7 @@ fn graph(buf: &mut Buffer, p: &Chart, mode: usize, glyph: &str, glow: Option<f64
             continue;
         }
         let light = crate::motion::beam(glow, i as f64 / w as f64, y);
+        let [a, b] = prism.map_or([a, b], |p| p.pair(i as f64 / w as f64, y));
         let (a, b) = (mix(a, FG, light * 0.72), mix(b, FG, light * 0.72));
         let pair = [levels(2 * i), levels(2 * i + 1)];
         for j in 0..h {
@@ -186,12 +194,13 @@ fn convert(c: Color, depth: &str) -> Color {
 }
 
 pub fn render(scene: Scene, glyph: &str, depth: &str) -> Buffer {
+    let prism = scene.spectrum().map(Prism::terminal);
     let mut buf = scene.buf;
     let ascii = glyph == "ascii";
     for art in scene.art {
         match art {
-            Art::Sprite(r, s) => sprite(&mut buf, r, &s, glyph),
-            Art::Plot(p) => graph(&mut buf, &p, scene.mode, glyph, scene.glow),
+            Art::Sprite(r, s) => sprite(&mut buf, r, &s, glyph, prism),
+            Art::Plot(p) => graph(&mut buf, &p, scene.mode, glyph, scene.glow, prism),
             Art::Heat(p) => {
                 let Area { x, y, w, h } = p.rect;
                 let width = p.width();
@@ -213,7 +222,12 @@ pub fn render(scene: Scene, glyph: &str, depth: &str) -> Buffer {
                             continue;
                         };
                         let ink = mix(
-                            p.ink(v),
+                            prism.map_or_else(
+                                || p.ink(v),
+                                |pr| {
+                                    pr.heat(i as f64 / w as f64, k as f64 / p.rows.len() as f64, v)
+                                },
+                            ),
                             FG,
                             crate::motion::beam(scene.glow, i as f64 / w as f64, y) * 0.42,
                         );
@@ -271,6 +285,9 @@ pub fn render(scene: Scene, glyph: &str, depth: &str) -> Buffer {
                 let n = (v.unwrap_or(0.) * r.w as f64).round() as usize;
                 for i in 0..r.w {
                     let on = i < n;
+                    let c = prism
+                        .filter(|_| !matches!(c, RED | AMBER))
+                        .map_or(c, |p| p.hue(i as f64 / r.w as f64 + r.y as f64 * 0.08));
                     let ch = match (glyph, on) {
                         ("ascii", true) => '#',
                         ("ascii", false) => '-',
@@ -346,6 +363,13 @@ pub fn render(scene: Scene, glyph: &str, depth: &str) -> Buffer {
                             continue;
                         }
                         let on = lit != 0;
+                        let c = prism.filter(|_| !matches!(c, RED | AMBER)).map_or(c, |p| {
+                            let angle = ((i as f64 * 2. + 1. - rad)
+                                .atan2(rad - j as f64 * 4. - 2.)
+                                / std::f64::consts::TAU)
+                                .rem_euclid(1.);
+                            p.hue(angle * 1.8)
+                        });
                         let ch = match glyph {
                             "ascii" => {
                                 if on {
@@ -394,7 +418,7 @@ pub fn render(scene: Scene, glyph: &str, depth: &str) -> Buffer {
     buf
 }
 
-fn sprite(buf: &mut Buffer, r: Area, s: &crate::loops::Sprite, glyph: &str) {
+fn sprite(buf: &mut Buffer, r: Area, s: &crate::loops::Sprite, glyph: &str, prism: Option<Prism>) {
     use crate::loops::SIDE;
     let h = r.h.min(r.w / 2);
     let w = 2 * h;
@@ -427,6 +451,9 @@ fn sprite(buf: &mut Buffer, r: Area, s: &crate::loops::Sprite, glyph: &str) {
             }
             let level = (sum / used).min(34);
             let fg = palette[level.max(7)][12];
+            let fg = prism.map_or(fg, |p| {
+                p.sprite(fg, i as f64 / w as f64, j as f64 / h as f64)
+            });
             let bg = mix(BG, fg, used as f64 * 0.024);
             let k = (sum / 32).min(7);
             let ch = match glyph {

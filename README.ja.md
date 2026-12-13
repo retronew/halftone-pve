@@ -133,7 +133,8 @@ Windows Terminal で展開先、またはビルドした `target\release` に移
 | --- | --- |
 | q / Esc / Ctrl+C | 終了。ヘルプ表示中の Esc は元の画面に戻る |
 | 1 / 2 / 3、Tab / Shift+Tab、左右の矢印 | 画面を選ぶ、次または前の画面に移る |
-| a | off → smooth → glow の順に切り替える |
+| a | off → smooth → glow → prism の順に切り替える |
+| x | prism に切り替える。もう一度押すと直前の表示効果に戻る |
 | t / Shift+T | 次または前のテーマ |
 | ? / h | ヘルプと配色見本 |
 | r | 画面の自動切り替えとカウントダウン |
@@ -152,7 +153,11 @@ Windows Terminal で展開先、またはビルドした `target\release` に移
 cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 clip2.mp4
 ~~~
 
-実行ファイルと同じ場所に `.loops` ファイルを 1 個置きます。**e** で開き、左右の矢印でクリップを切り替え、スペースで一時停止、**e** または **Esc** で戻ります。`./halftone --loops my-pack.loops` で直接指定することもできます。画面にファイル名が表示されます。再生中は画面の自動切り替えを一時停止し、測定を続けます。
+実行ファイルと同じ場所に `.loops` ファイルを 1 個置きます。**e** で開き、左右の矢印でクリップを切り替え、スペースで一時停止、**e** または **Esc** で戻ります。`./halftone --loops my-pack.loops` で直接指定することもできます。画面にファイル名が表示されます。再生中に **r** を押すと、設定した間隔で左側だけが切り替わります。**1～4** で概要、CPU ヒートマップ、ネットワークとディスク、ゲストとストレージを選べます。元の画面と残り時間は保持されます。切り替えても動画は止まりません。スペースで両方を一時停止できます。
+
+`--motion prism` ではグラフと動画の色が高速で流れます。文字と警告の色は変わりません。端末では段階的なグラデーションで転送量を抑えます。SSH では `--fps 12` から試してください。
+
+`./halftone --demo --benchmark --motion prism --rotate 5` で画面に出力せず描画性能を測れます。プレーヤーを含めるには `--loops my-pack.loops` を追加します。既定は 2560×1440、仮想 25 fps です。25 フレームの準備後に 500 フレームの処理時間のパーセンタイルと時間超過数を表示します。個人設定、PVE の測定、画面への書き込みは対象外です。
 
 変換対象は各動画の先頭 10 秒です。最大 24 本、連続する重複フレームをまとめて合計 240 フレームまで対応します。白背景の短い無音ループに適しています。再生に FFmpeg は不要です。配布物にユーザーの動画や素材は含まれません。
 
@@ -176,7 +181,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## リリース
 
-[リリースワークフロー](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml)は `v0.3.3` のようなバージョンタグをプッシュすると実行されます。`Cargo.toml`、`Cargo.lock`、リリースノートを更新してコミットとプッシュを済ませ、`jq` を用意して対象コミットにタグを付けます。
+[リリースワークフロー](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml)は `v0.3.4` のようなバージョンタグをプッシュすると実行されます。`Cargo.toml`、`Cargo.lock`、リリースノートを更新してコミットとプッシュを済ませ、`jq` を用意して対象コミットにタグを付けます。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

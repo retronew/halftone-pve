@@ -35,7 +35,9 @@ pub const THEME_NAMES: [&str; 12] = [
     "mono", "crimson",
 ];
 pub const VIEWS: [&str; 3] = ["overview", "compute", "flow"];
-pub const MOTIONS: [&str; 3] = ["off", "smooth", "glow"];
+pub const PANELS: [&str; 4] = ["overview", "compute", "flow", "inventory"];
+pub const MOTIONS: [&str; 4] = ["off", "smooth", "glow", "prism"];
+pub const PRISM: usize = 3;
 pub const MODES: [&str; 3] = ["gradient", "dots", "hatch"];
 pub const BAYER: [[usize; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 pub fn color(c: u32) -> Color {
@@ -55,6 +57,9 @@ pub struct View {
     pub motion: usize,
     pub rotate: bool,
     pub player: bool,
+    pub panel: usize,
+    pub panel_page: usize,
+    pub prior_motion: Option<usize>,
     pub missing: bool,
     pub help: bool,
     pub theme: usize,
@@ -65,12 +70,37 @@ pub struct View {
     pub paused: bool,
 }
 impl View {
+    pub fn advance(&mut self) {
+        if self.player {
+            self.panel = (self.panel + 1) % PANELS.len();
+            self.panel_page = 0;
+        } else {
+            self.press('>');
+        }
+    }
     pub fn press(&mut self, c: char) {
         match c {
             ' ' => self.paused = !self.paused,
             't' => self.theme = (self.theme + 1) % THEMES.len(),
             'T' => self.theme = (self.theme + THEMES.len() - 1) % THEMES.len(),
-            'a' => self.motion = (self.motion + 1) % MOTIONS.len(),
+            'a' => {
+                self.prior_motion = Some(self.motion);
+                self.motion = (self.motion + 1) % MOTIONS.len();
+            }
+            'x' => {
+                if self.motion == PRISM {
+                    self.motion = self.prior_motion.take().unwrap_or(2);
+                } else {
+                    self.prior_motion = Some(self.motion);
+                    self.motion = PRISM;
+                }
+            }
+            '1'..='4' if self.player => {
+                self.panel = c as usize - '1' as usize;
+                self.panel_page = 0;
+                self.help = false;
+            }
+            'n' if self.player => self.panel_page = self.panel_page.wrapping_add(1),
             'r' => self.rotate = !self.rotate,
             'h' | '?' => self.help = !self.help,
             '1'..='3' | '>' | '<' => {
@@ -86,10 +116,12 @@ impl View {
             'd' => self.mode = (self.mode + 1) % 3,
             's' => {
                 self.mem_sort = !self.mem_sort;
+                self.panel_page = 0;
                 self.page = 0
             }
             'c' => {
                 self.cores = !self.cores;
+                self.panel_page = 0;
                 self.page = 0
             }
             'n' => self.page = self.page.wrapping_add(1),
@@ -183,9 +215,10 @@ pub enum Art {
 }
 #[derive(Clone)]
 pub struct Scene {
-    player_slot: Option<Area>,
+    pub(crate) player_slot: Option<Area>,
     timer_slot: Option<(usize, usize)>,
     pub glow: Option<f64>,
+    pub prism: bool,
     pub buf: Buffer,
     pub art: Vec<Art>,
     pub mode: usize,
@@ -658,7 +691,8 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
     let mut ui = Scene {
         timer_slot: None,
         player_slot: None,
-        glow: (v.motion == 2).then_some(1.6),
+        glow: (v.motion >= 2 && !v.help).then_some(1.6),
+        prism: v.motion == PRISM && !v.help,
         buf: Buffer::empty(Rect::new(0, 0, w as u16, h as u16)),
         art: vec![],
         mode: v.mode,
@@ -777,7 +811,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
     if v.help {
         ui.guide(full, v, c);
     } else if v.player {
-        ui.loop_panel(full, m, s, c);
+        ui.loop_panel(full, m, s, v, c);
     } else if v.screen == 1 {
         ui.compute(full, m, s, v, c);
     } else if v.screen == 2 {
@@ -817,9 +851,14 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
     ui.rule(x, footer, end - x);
     // Reserve the right edge before laying out the other hints or a warning.
     let end = if v.rotate {
-        let held = v.help || v.paused || v.player || !m.error.is_empty();
+        let held = v.help || v.paused || !m.error.is_empty();
         let next = if w >= 112 {
-            format!(" > {}", VIEWS[(v.screen + 1) % VIEWS.len()])
+            let name = if v.player {
+                PANELS[(v.panel + 1) % PANELS.len()]
+            } else {
+                VIEWS[(v.screen + 1) % VIEWS.len()]
+            };
+            format!(" > {name}")
         } else {
             String::new()
         };
@@ -849,14 +888,43 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
         ui.right(end, footer + 1, "q quit", MUTED);
     } else {
         if v.player && !v.help {
-            ui.put(
-                x,
-                footer + 1,
-                "e back   < > clip   t theme   space pause   q quit"
-                    .replace("pause", if v.paused { "play" } else { "pause" }),
-                MUTED,
-            );
-            if end >= x + 66 {
+            let mut pos = x;
+            for (key, label) in [
+                ("1-4", PANELS[v.panel]),
+                ("<>", "clip"),
+                ("e", "back"),
+                ("r", "rotate"),
+                ("x", if v.motion == PRISM { "PRISM" } else { "prism" }),
+                ("space", if v.paused { "play" } else { "pause" }),
+                ("t", "theme"),
+                ("a", MOTIONS[v.motion]),
+                ("n", "next"),
+                ("q", "quit"),
+            ] {
+                if key == "r" && v.rotate
+                    || key == "n" && !matches!(v.panel, 1 | 3)
+                    || key == "a" && v.motion == PRISM
+                {
+                    continue;
+                }
+                let len = key.len() + label.len() + 1;
+                if pos + len > end {
+                    break;
+                }
+                ui.put(pos, footer + 1, key, FG);
+                ui.put(
+                    pos + key.len() + 1,
+                    footer + 1,
+                    label,
+                    if key == "1-4" || key == "x" && v.motion == PRISM {
+                        c[0]
+                    } else {
+                        MUTED
+                    },
+                );
+                pos += len + 2;
+            }
+            if pos + THEME_NAMES[v.theme].len() <= end {
                 ui.right(end, footer + 1, THEME_NAMES[v.theme], c[0]);
             }
             return ui;
@@ -882,6 +950,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
             ("q", "quit"),
             ("r", "rotate"),
             ("space", if v.paused { "resume" } else { "pause" }),
+            ("x", "prism"),
             ("d", "dither"),
             ("n", "next"),
             ("s", "sort"),

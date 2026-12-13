@@ -37,7 +37,14 @@ impl Canvas {
                     continue;
                 };
                 let flash = beam(glow, a as f64 / w as f64, y);
-                let ink = mix(palette[level as usize], FG, flash * 0.43);
+                let base = self.prism.map_or(palette[level as usize], |p| {
+                    p.heat(
+                        a as f64 / w as f64,
+                        k as f64 / heat.rows.len() as f64,
+                        level,
+                    )
+                });
+                let ink = mix(base, FG, flash * 0.43);
                 let width = if b - a > pad { b - a - pad } else { 1 };
                 self.rect(x + a, top, width, height, ink);
                 if width >= 4 && height >= 5 {
@@ -90,6 +97,14 @@ impl Canvas {
                 continue;
             }
             let shine = beam(glow, i as f64 / w as f64, y);
+            let [a, b] = self
+                .prism
+                .map_or([a, b], |prism| prism.pair(i as f64 / w as f64, p.rect.y));
+            let (base, hatch) = if self.prism.is_some() {
+                (mix(BG, a, 0.13), mix(BG, b, 0.13))
+            } else {
+                (base, hatch)
+            };
             let bright = mix(a, FG, 0.065 + shine * 0.48);
             let upper = mix(b, FG, shine * 0.48);
             let ridge = mix(if high > low { b } else { a }, FG, 0.22 + shine * 0.76);
@@ -187,6 +202,9 @@ impl Canvas {
                     };
                     palette[v as usize][k]
                 };
+                let ink = self.prism.map_or(ink, |p| {
+                    p.sprite(ink, i as f64 / side as f64, j as f64 / side as f64)
+                });
                 let size = if v == 0 || mode == 1 { grid - 1 } else { grid };
                 self.rect(x + i, y + j, size.min(side - i), size.min(side - j), ink);
             }

@@ -133,7 +133,8 @@ In Windows Terminal, open the extracted directory or `target\release` for a loca
 | --- | --- |
 | q / Esc / Ctrl+C | Quit. Esc closes help when open. |
 | 1 / 2 / 3, Tab / Shift+Tab, left / right | Select a view or move between views |
-| a | Cycle off → smooth → glow |
+| a | Cycle off → smooth → glow → prism |
+| x | Toggle prism or return to the previous motion mode |
 | t / Shift+T | Next or previous theme |
 | ? / h | Help and palette samples |
 | r | Toggle rotation and the countdown |
@@ -152,7 +153,11 @@ Use clips you have permission to use. Install FFmpeg or set `FFMPEG` to its exec
 cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 clip2.mp4
 ~~~
 
-Place a single `.loops` file beside the executable. Press **e** to open it, left or right to switch clips, **Space** to pause and **e** or **Esc** to return. Alternatively, start with `./halftone --loops my-pack.loops`. The filename appears on screen. Page rotation pauses while monitoring continues.
+Place a single `.loops` file beside the executable. Press **e** to open it, left or right to switch clips, **Space** to pause and **e** or **Esc** to return. Alternatively, start with `./halftone --loops my-pack.loops`. The filename appears on screen. Press **r** during playback to rotate the left panel at the configured interval. **1–4** select overview, CPU heatmap, network and disk, or guests and storage. The main dashboard retains its page and remaining time. Panel changes leave playback uninterrupted. Space pauses both sides.
+
+`--motion prism` sweeps colors across charts and clips while labels and warnings keep their colors. Terminals use stepped gradients to limit traffic. Try `--fps 12` over SSH.
+
+Run `./halftone --demo --benchmark --motion prism --rotate 5` for an offline rendering test. Add `--loops my-pack.loops` for the player. The default is 2560×1440 at a simulated 25 fps. After 25 warmup frames the test reports timing percentiles and missed budgets over 500 frames. It skips user settings, PVE sampling and physical display writes.
 
 The packer takes up to ten seconds from each of 1–24 clips, with up to 240 frames after merging consecutive duplicates. Short, silent loops on white backgrounds work best. Playback needs no FFmpeg. Releases include the player without any user media.
 
@@ -176,7 +181,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## Releasing
 
-The [release workflow](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) runs on version tags such as `v0.3.3`. Update `Cargo.toml`, `Cargo.lock` and the release notes, then commit and push. Tag the matching commit using these commands with `jq` installed.
+The [release workflow](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) runs on version tags such as `v0.3.4`. Update `Cargo.toml`, `Cargo.lock` and the release notes, then commit and push. Tag the matching commit using these commands with `jq` installed.
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

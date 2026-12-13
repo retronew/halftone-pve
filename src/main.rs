@@ -1,4 +1,5 @@
 mod api;
+mod bench;
 mod data;
 #[cfg(target_os = "linux")]
 mod fb;
@@ -112,6 +113,9 @@ struct Args {
     glyphs: String,
     #[arg(long,default_value="auto",value_parser=["auto","16","256","truecolor","plain"])]
     color: String,
+    /// Time 500 offscreen frames with --demo (default 2560x1440, 25 fps)
+    #[arg(long,requires="demo",conflicts_with_all=["once","png","probe","font_license","display"])]
+    benchmark: bool,
     /// Print a single terminal snapshot
     #[arg(long)]
     once: bool,
@@ -335,6 +339,7 @@ fn interactive(
     let fps = prefs.fps;
     let period = Duration::from_secs_f64(1. / fps as f64);
     let mut rotation = rotation::Rotation::new(prefs.seconds);
+    let mut panels = rotation::Rotation::new(prefs.seconds);
     let mut last_seconds = None;
     let mut stage = motion::Stage::new(dt);
     let mut wipe = motion::Wipe::default();
@@ -358,21 +363,26 @@ fn interactive(
             store.save(&prefs);
             save_after = None;
         }
-        let running = view.rotate
-            && !view.paused
-            && !view.help
-            && !view.player
-            && m.error.is_empty()
-            && m.current.is_some();
-        if rotation.tick(now, running) {
-            view.press('>');
+        let running =
+            view.rotate && !view.paused && !view.help && m.error.is_empty() && m.current.is_some();
+        // Only one timer runs. Entering the player parks the full dashboard in place.
+        let page_due = rotation.tick(now, running && !view.player);
+        let panel_due = panels.tick(now, running && view.player);
+        if page_due || panel_due {
+            view.advance();
             transition = true;
             reset = true;
             dirty = true;
         }
         // Never restart chart interpolation just to change the footer, even with a
         // slow API interval or motion disabled.
-        let seconds = view.rotate.then(|| rotation.seconds());
+        let seconds = view.rotate.then(|| {
+            if view.player {
+                panels.seconds()
+            } else {
+                rotation.seconds()
+            }
+        });
         if let Some(p) = player.as_mut() {
             p.tick(now, !view.paused && !view.help && m.current.is_some())
         }
@@ -393,14 +403,21 @@ fn interactive(
                 let (layout, kind) = (dimensions(), glyph);
                 #[cfg(target_os = "linux")]
                 let (layout, kind) = if let Some(fb) = &display {
-                    if transition && animate {
-                        wipe.begin(&fb.canvas.rgb, now)
-                    }
                     (fb.canvas.layout(), "pixel")
                 } else {
                     (layout, kind)
                 };
                 let mut scene = ui::build(layout.0, layout.1, model, &view, kind);
+                #[cfg(target_os = "linux")]
+                if transition
+                    && animate
+                    && let Some(fb) = &display
+                {
+                    wipe.begin(&fb.canvas.rgb, now);
+                    if view.player && !view.help {
+                        wipe.limit(fb.canvas.player_edge(&scene));
+                    }
+                }
                 if !animate || view.help {
                     scene.glow = None
                 }
@@ -443,7 +460,7 @@ fn interactive(
             }
             // Skip late frames. Never build a backlog of work after a slow write.
             active =
-                animate && (wipe.active() || !view.help && (view.motion == 2 || stage.active(now)));
+                animate && (wipe.active() || !view.help && (view.motion >= 2 || stage.active(now)));
             deadline = if now < deadline || now.duration_since(deadline) >= period {
                 now + period
             } else {
@@ -451,18 +468,19 @@ fn interactive(
             };
             dirty = false;
         }
-        let wait = if player.is_some() && !view.paused && !view.help {
-            if now < deadline {
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(Duration::from_millis(12))
-            } else {
-                Duration::from_millis(8)
-            }
-        } else if active {
+        let wait = if active || clip_frame != previous_frame {
             deadline
                 .saturating_duration_since(Instant::now())
-                .min(Duration::from_millis(100))
+                .min(Duration::from_millis(50))
+        } else if let Some(p) = &player
+            && !view.paused
+            && !view.help
+            && m.current.is_some()
+        {
+            (now + p.until_change())
+                .max(deadline)
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(50))
         } else {
             Duration::from_millis(50)
         };
@@ -509,7 +527,10 @@ fn interactive(
                         view.player = player.is_some();
                         view.missing = player.is_none();
                     }
-                } else if view.player && !view.help && matches!(c, '<' | '>') {
+                } else if view.player && matches!(c, '<' | '>') {
+                    if view.help {
+                        continue;
+                    }
                     if let Some(p) = &mut player {
                         p.step(c == '<');
                     }
@@ -526,7 +547,7 @@ fn interactive(
                 }
                 if matches!(
                     c,
-                    't' | 'T' | 'd' | 'a' | 'r' | 's' | 'c' | '1'..='3' | '<' | '>'
+                    't' | 'T' | 'd' | 'a' | 'x' | 'r' | 's' | 'c' | '1'..='3' | '<' | '>'
                 ) {
                     prefs.remember(&view, c);
                     save_after = Some(Instant::now() + Duration::from_millis(500));
@@ -535,7 +556,11 @@ fn interactive(
                     if old.screen != view.screen || old.rotate != view.rotate {
                         rotation.reset();
                     }
+                    if old.panel != view.panel || old.rotate != view.rotate {
+                        panels.reset();
+                    }
                     transition = old.player != view.player
+                        || old.panel != view.panel
                         || old.screen != view.screen
                         || old.help != view.help
                         || old.theme != view.theme
@@ -576,6 +601,9 @@ fn run() -> Result<()> {
         "--interval range is 0.5 to 300 seconds"
     );
     let dt = Duration::from_secs_f64(secs);
+    if args.benchmark {
+        return bench::run(&args, dt);
+    }
     let snap = args.once || args.png.is_some() || !io::stdout().is_terminal();
     ensure!(
         args.display != "fb" || !snap,

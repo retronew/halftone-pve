@@ -15,6 +15,67 @@ pub fn beam(time: Option<f64>, position: f64, seed: usize) -> f64 {
         .powi(2)
 }
 
+/// A moving hue field shared by both renderers. Only chart ink and clip
+/// midtones use it. Labels, health indicators and warning colors stay stable.
+#[derive(Clone, Copy)]
+pub struct Prism {
+    offset: usize,
+    mask: usize,
+}
+impl Prism {
+    pub fn hue(self, phase: f64) -> u32 {
+        const RAMP: [u32; 8] = [
+            0xff458b, 0xff8837, 0xffea54, 0x49ff99, 0x24e9ff, 0x5483ff, 0xb565ff, 0xff458b,
+        ];
+        // 1024 colors cover a full turn. Never interpolate again for every lit pixel.
+        static LUT: std::sync::LazyLock<[u32; 1024]> = std::sync::LazyLock::new(|| {
+            std::array::from_fn(|i| {
+                let u = i as f64 * 7. / 1024.;
+                let k = u as usize;
+                mix(RAMP[k], RAMP[k + 1], ease(u - k as f64))
+            })
+        });
+        LUT[((phase * 1024.) as usize).wrapping_sub(self.offset) & self.mask]
+    }
+    // Stagger changes between terminal cells instead of sending an RGB escape
+    // sequence for every colored cell on every frame. Pixels retain the full ramp.
+    pub fn terminal(mut self) -> Self {
+        self.mask = 0x3c0;
+        self
+    }
+    pub fn pair(self, x: f64, row: usize) -> [u32; 2] {
+        let u = x * 1.3 + row as f64 * 0.071;
+        [self.hue(u), self.hue(u + 0.31)]
+    }
+    pub fn heat(self, x: f64, y: f64, value: u8) -> u32 {
+        let strength = value as f64 / 100.;
+        let ink = self.hue(x * 1.44 + y * 0.56 + strength * 0.16);
+        mix(
+            mix(0x141a28, ink, strength.sqrt()),
+            FG,
+            strength.powi(4) * 0.35,
+        )
+    }
+    pub fn sprite(self, ink: u32, x: f64, y: f64) -> u32 {
+        // Keep outlines dark and specular highlights white.
+        let peak = (ink >> 16).max((ink >> 8) & 255).max(ink & 255);
+        if peak < 28 || ink == FG {
+            return ink;
+        }
+        let wave = self.hue(x * 0.77 + y * 0.84);
+        mix(ink, mix(BG, wave, peak as f64 / 255.), 0.72)
+    }
+}
+
+impl Scene {
+    pub fn spectrum(&self) -> Option<Prism> {
+        self.prism.then(|| Prism {
+            offset: (self.glow.unwrap_or(0.) * 0.72 * 1024.) as usize,
+            mask: 1023,
+        })
+    }
+}
+
 impl Scene {
     pub fn tween(&mut self, prev: &Scene, phase: f64) {
         if self.buf.area != prev.buf.area || phase >= 1. {
@@ -113,6 +174,7 @@ impl Stage {
 pub struct Wipe {
     start: Option<Instant>,
     old: Vec<u32>,
+    limit: Option<usize>,
 }
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl Wipe {
@@ -120,6 +182,10 @@ impl Wipe {
         self.old.clear();
         self.old.extend_from_slice(rgb);
         self.start = Some(now);
+        self.limit = None;
+    }
+    pub fn limit(&mut self, right: usize) {
+        self.limit = Some(right);
     }
     pub fn active(&self) -> bool {
         self.start.is_some()
@@ -131,7 +197,8 @@ impl Wipe {
             *self = Self::default();
             return;
         }
-        let step = (w / 370).max(2);
+        let right = self.limit.unwrap_or(w).min(w);
+        let step = (right / 370).max(2);
         let head = ease(t) * 1.28;
         let h = rgb.len() / w;
         for (y, (out, old)) in rgb
@@ -139,9 +206,10 @@ impl Wipe {
             .zip(self.old.chunks_exact(w))
             .enumerate()
         {
+            let w = right;
             let pos = (head - 0.12 * y as f64 / h as f64) * w as f64;
             let r = pos.clamp(0., w as f64) as usize;
-            out[r..].copy_from_slice(&old[r..]);
+            out[r..right].copy_from_slice(&old[r..right]);
             let l = (pos - 0.16 * w as f64).max(0.) as usize;
             for x in l..r {
                 if (x as f64) + 0.01 * (BAYER[y / step % 4][x / step % 4] + 1) as f64 * w as f64

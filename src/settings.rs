@@ -96,7 +96,7 @@ impl Preferences {
     pub fn remember(&mut self, current: &ui::View, key: char) {
         let screen = self.view.screen;
         self.view = current.clone();
-        if !matches!(key, '1'..='3' | '<' | '>') {
+        if current.player || !matches!(key, '1'..='3' | '<' | '>') {
             self.view.screen = screen;
         }
     }
@@ -283,6 +283,15 @@ mod tests {
         prefs.remember(&current, '2');
         assert_eq!(prefs.view.screen, 1);
         assert_eq!((prefs.view.motion, prefs.fps), (1, 24));
+        current.advance();
+        current.player = true;
+        current.press('3');
+        prefs.remember(&current, '3');
+        assert_eq!(prefs.view.screen, 1);
+        current.press('x');
+        prefs.remember(&current, 'x');
+        let saved = Preferences::decode(&prefs.encode()).unwrap();
+        assert!(saved.view.motion == ui::PRISM && !saved.view.player && saved.view.screen == 1);
     }
 
     #[test]

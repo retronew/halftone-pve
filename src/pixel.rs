@@ -5,12 +5,60 @@ use fontdue::{Font, FontSettings, Metrics};
 use ratatui::style::{Color, Modifier};
 use std::{collections::HashMap, fs::File, io::BufWriter, path::Path};
 
+// The ring changes its fill and palette every frame. Its geometry only
+// depends on the radius and the fixed pixel pitch of this canvas.
+struct RingPixel {
+    x: u16,
+    y: u16,
+    angle: f32,
+    rim: bool,
+    lit: bool,
+    stripe: bool,
+    outer: bool,
+}
+#[derive(Default)]
+struct Ring {
+    radius: usize,
+    pixels: Vec<RingPixel>,
+}
+impl Ring {
+    fn prepare(&mut self, radius: usize, unit: usize) {
+        if self.radius == radius {
+            return;
+        }
+        self.radius = radius;
+        self.pixels.clear();
+        for j in 0..2 * radius {
+            for i in 0..2 * radius {
+                let dx = i as f64 + 0.5 - radius as f64;
+                let dy = j as f64 + 0.5 - radius as f64;
+                let d = (dx * dx + dy * dy).sqrt() / radius as f64;
+                if !(0.615..=1.).contains(&d) {
+                    continue;
+                }
+                let b = BAYER[(j / unit) % 4][(i / unit) % 4];
+                self.pixels.push(RingPixel {
+                    x: i as u16,
+                    y: j as u16,
+                    angle: (dx.atan2(-dy) / std::f64::consts::TAU).rem_euclid(1.) as f32,
+                    rim: !(0.63..0.984).contains(&d),
+                    lit: b < ((d - 0.615) * 25. + 5.) as usize,
+                    stripe: (i + j) % (3 * unit) < unit,
+                    outer: d > 0.93,
+                });
+            }
+        }
+    }
+}
+
 pub struct Canvas {
     pub w: usize,
     pub h: usize,
     pub rgb: Vec<u32>,
     fonts: [Font; 2],
     glyphs: HashMap<(char, usize, bool), (Metrics, Vec<u8>)>,
+    prism: Option<crate::motion::Prism>,
+    ring: Ring,
     cx: f64,
     cy: f64,
     cols: usize,
@@ -37,6 +85,8 @@ impl Canvas {
             fonts,
             glyphs: HashMap::new(),
             rgb: vec![BG; w * h],
+            prism: None,
+            ring: Ring::default(),
             cx: w as f64 / cols as f64,
             cy: h as f64 / rows as f64,
             cols,
@@ -45,6 +95,9 @@ impl Canvas {
     }
     pub fn layout(&self) -> (usize, usize) {
         (self.cols, self.rows)
+    }
+    pub fn player_edge(&self, scene: &Scene) -> usize {
+        scene.player_slot.map_or(self.w, |slot| self.area(slot).x)
     }
     fn area(&self, r: Area) -> Area {
         let sx = |x: usize| (x as f64 * self.cx).round() as usize;
@@ -103,41 +156,36 @@ impl Canvas {
         let center_y = r.y + r.h / 2;
         let radius = r.w.min(r.h) / 2 - 2;
         let unit = (self.cx / 4.).round().max(1.) as usize;
-        for j in 0..2 * radius {
-            for i in 0..2 * radius {
-                let dx = i as f64 + 0.5 - radius as f64;
-                let dy = j as f64 + 0.5 - radius as f64;
-                let d = (dx * dx + dy * dy).sqrt() / radius as f64;
-                if !(0.615..=1.).contains(&d) {
-                    continue;
+        self.ring.prepare(radius, unit);
+        let prism = self.prism.filter(|_| !matches!(c, RED | AMBER));
+        let head = glow.map(|time| (time / 3.8).fract());
+        for px in &self.ring.pixels {
+            let a = px.angle as f64;
+            let c = prism.map_or(c, |p| p.hue(a * 1.8));
+            let mut ink = if a < v {
+                if px.rim {
+                    mix(c, FG, 0.12)
+                } else if px.lit {
+                    mix(c, FG, 0.15 * a)
+                } else {
+                    mix(BG, c, 0.10)
                 }
-                let a = (dx.atan2(-dy) / std::f64::consts::TAU).rem_euclid(1.);
-                let b = BAYER[(j / unit) % 4][(i / unit) % 4];
-                let ink = if a < v {
-                    if !(0.63..0.984).contains(&d) {
-                        mix(c, FG, 0.12)
-                    } else if b < ((d - 0.615) * 25. + 5.) as usize {
-                        mix(c, FG, 0.15 * a)
-                    } else {
-                        mix(BG, c, 0.10)
-                    }
-                } else if (i + j) % (3 * unit) < unit {
-                    0x4b5269
-                } else {
-                    0x171b27
-                };
-                let ink = if let Some(time) = glow {
-                    let tail = (time / 3.8 - a).rem_euclid(1.);
-                    if tail < 0.18 && d > 0.93 {
-                        mix(ink, mix(c, FG, 0.84), (1. - tail / 0.18).powi(2))
-                    } else {
-                        ink
-                    }
-                } else {
-                    ink
-                };
-                self.set(center_x + i - radius, center_y + j - radius, ink);
+            } else if px.stripe {
+                0x4b5269
+            } else {
+                0x171b27
+            };
+            if px.outer
+                && let Some(head) = head
+            {
+                let tail = if head < a { head + 1. - a } else { head - a };
+                if tail < 0.18 {
+                    ink = mix(ink, mix(c, FG, 0.84), (1. - tail / 0.18).powi(2));
+                }
             }
+            let x = center_x - radius + px.x as usize;
+            let y = center_y - radius + px.y as usize;
+            self.rgb[y * self.w + x] = ink;
         }
         let text = format!("{:.0}%", v * 100.);
         let size = (radius as f64 * 0.37).round() as usize;
@@ -154,6 +202,7 @@ impl Canvas {
         }
     }
     pub fn draw(&mut self, scene: &Scene) {
+        self.prism = scene.spectrum();
         self.rgb.fill(BG);
         let font_size = (self.cx * 1.58).round() as usize;
         for (idx, cell) in scene.buf.content.iter().enumerate() {
@@ -223,12 +272,16 @@ impl Canvas {
                     let dots = (self.cx * 0.7).round() as usize;
                     for i in 0..a.w {
                         if i < split {
+                            let ink = self
+                                .prism
+                                .filter(|_| !matches!(*c, RED | AMBER))
+                                .map_or(*c, |p| p.hue(i as f64 / a.w as f64 + r.y as f64 * 0.08));
                             self.rect(
                                 a.x + i,
                                 y,
                                 1,
                                 h,
-                                mix(BG, *c, 0.52 + 0.48 * i as f64 / split as f64),
+                                mix(BG, ink, 0.52 + 0.48 * i as f64 / split as f64),
                             );
                         } else if i % dots < dots / 2 {
                             self.rect(a.x + i, y, 1, h, 0x333b4d);

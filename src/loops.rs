@@ -157,6 +157,20 @@ impl Player {
         }
     }
 
+    /// The sheet stores repeated source frames as durations. Wake on the
+    /// next distinct image instead of polling a still clip every few ms.
+    pub fn until_change(&self) -> Duration {
+        let track = &self.clips[self.index];
+        let ms = self.elapsed.as_millis() as u64;
+        let end = if track.ends.len() == 1 {
+            track.run
+        } else {
+            let pos = ms % track.duration;
+            ms - pos + track.ends[track.ends.partition_point(|end| *end <= pos)]
+        };
+        Duration::from_millis(end).saturating_sub(self.elapsed)
+    }
+
     pub fn frame(&self) -> usize {
         let track = &self.clips[self.index];
         let ms = self.elapsed.as_millis() as u64 % track.duration;
@@ -236,8 +250,10 @@ mod tests {
         let t = Instant::now();
         p.tick(t, true);
         assert_eq!(p.frame(), 0);
+        assert_eq!(p.until_change(), Duration::from_millis(120));
         p.tick(t + Duration::from_millis(120), false);
         assert_eq!(p.frame(), 1);
+        assert_eq!(p.until_change(), Duration::from_millis(80));
         p.tick(t + Duration::from_secs(5), true);
         assert_eq!(p.frame(), 1);
         p.tick(t + Duration::from_millis(5080), true);
