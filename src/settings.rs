@@ -369,6 +369,17 @@ mod tests {
             bad.save(&defaults);
             assert_eq!(fs::read_to_string(&path).unwrap(), contents);
         }
+        // A directory appearing between load and save must survive a failed rename.
+        fs::remove_file(&path).unwrap();
+        let (prefs, mut store) = Store::load(&args, false);
+        fs::create_dir(&path).unwrap();
+        store.save(&prefs);
+        assert!(store.warning.is_some() && store.path.is_none());
+        assert!(path.is_dir());
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        fs::remove_dir(&path).unwrap();
+        store.save(&prefs);
+        assert!(!path.exists(), "failed store should not retry on exit");
         fs::remove_dir_all(dir).unwrap();
     }
 }

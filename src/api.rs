@@ -178,7 +178,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn remote_sample_combines_status_and_inventory_and_rejects_missing_data() {
+    fn failed_polls_preserve_the_last_complete_sample_until_recovery() {
         use std::io::{BufRead, BufReader, Write};
         use std::net::TcpListener;
 
@@ -195,10 +195,18 @@ mod tests {
                 {"node":"demo","type":"qemu","vmid":5,"name":"guest","status":"running"},
                 {"node":"demo","type":"storage","storage":"data","status":"available","disk":3,"maxdisk":10}
             ]});
-            for (path, body) in [
-                ("/nodes/demo/status", status),
-                ("/cluster/resources", resources),
-                ("/nodes/demo/status", json!({"data":null})),
+            let node = "/nodes/demo/status";
+            let list = "/cluster/resources";
+            for (path, code, body) in [
+                (node, "200 OK", status.to_string()),
+                (list, "200 OK", resources.to_string()),
+                (node, "200 OK", json!({"data":null}).to_string()),
+                (node, "403 Forbidden", String::new()),
+                (node, "204 No Content", String::new()),
+                (node, "200 OK", status.to_string()),
+                (list, "200 OK", "not JSON".to_owned()),
+                (node, "200 OK", status.to_string()),
+                (list, "200 OK", json!({"data":[]}).to_string()),
             ] {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream
@@ -214,10 +222,9 @@ mod tests {
                         break;
                     }
                 }
-                let body = body.to_string();
                 write!(
                     stream,
-                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    "HTTP/1.1 {code}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
                     body.len()
                 )
                 .unwrap();
@@ -247,11 +254,20 @@ mod tests {
         assert_eq!(s.inv.guests[0].id, 5);
         assert_eq!(s.inv.pools[0].ratio(), Some(0.2));
         assert_eq!(s.inv.pools[1].ratio(), Some(0.3));
-        assert_eq!(
-            remote.sample().unwrap_err().to_string(),
-            "PVE returned no data"
-        );
-        assert!(remote.prev.contains_key(&5));
+        for message in [
+            "PVE returned no data",
+            "HTTP 403",
+            "Unexpected status 204",
+            "Invalid API response",
+        ] {
+            let err = remote.sample().unwrap_err().to_string();
+            assert!(err.starts_with(message), "{err}");
+            assert_eq!(remote.last, s.at);
+            assert!(remote.prev.contains_key(&5));
+        }
+        let recovered = remote.sample().unwrap();
+        assert!(recovered.inv.guests.is_empty() && remote.prev.is_empty());
+        assert_eq!(remote.last, recovered.at);
         server.join().unwrap();
     }
 

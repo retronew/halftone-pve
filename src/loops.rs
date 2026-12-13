@@ -268,4 +268,52 @@ mod tests {
         assert_eq!(p.frame(), 2);
         assert_eq!(p.sprite([1, 2]).at(0, 0), 11);
     }
+
+    #[test]
+    fn resuming_a_suspended_display_does_not_skip_a_clip() {
+        let mut player = Player::decode(&fixture()).unwrap();
+        let t = Instant::now();
+        player.tick(t, true);
+        player.tick(t + Duration::from_millis(80), true);
+        player.tick(t + Duration::from_millis(9080), true);
+        assert_eq!(player.frame(), 0);
+        assert_eq!(player.until_change(), Duration::from_millis(40));
+        player.tick(t + Duration::from_millis(9120), true);
+        assert_eq!(player.frame(), 1);
+    }
+
+    #[test]
+    fn dither_modes_change_the_chart_and_clip_without_changing_the_readings() {
+        use crate::{data::Model, glyph, pixel::Canvas, ui};
+        let model = Model::demo(Duration::from_secs(1));
+        let player = Player::decode(&fixture()).unwrap();
+        let mut canvas = Canvas::new(960, 540).unwrap();
+        let (w, h) = canvas.layout();
+        let mut outputs = Vec::new();
+        for mode in 0..ui::MODES.len() {
+            let v = ui::View {
+                player: true,
+                mode,
+                ..Default::default()
+            };
+            let scene = ui::build(w, h, &model, &v, "pixel").with_player(Some(&player), &v);
+            let split = canvas.player_edge(&scene);
+            let labels = scene.buf.clone();
+            canvas.draw(&scene);
+            let dots = glyph::render(scene, "braille", "256");
+            let mut clip = Vec::new();
+            for row in canvas.rgb.chunks_exact(canvas.w) {
+                clip.extend_from_slice(&row[split..]);
+            }
+            for (other_labels, other_dots, other_clip) in &outputs {
+                assert_eq!(&labels, other_labels);
+                assert!(
+                    &dots != other_dots,
+                    "duplicate braille chart for mode {mode}"
+                );
+                assert!(&clip != other_clip, "duplicate pixel clip for mode {mode}");
+            }
+            outputs.push((labels, dots, clip));
+        }
+    }
 }

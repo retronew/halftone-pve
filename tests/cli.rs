@@ -56,12 +56,79 @@ fn pack(path: &Path) {
     enc.set_color(png::ColorType::Grayscale);
     enc.set_depth(png::BitDepth::Eight);
     let mut pixels = vec![8; 320 * 640];
+    for row in pixels.chunks_exact_mut(320).take(320) {
+        row[..80].fill(0);
+        row[240..].fill(32);
+    }
     pixels[320 * 320..].fill(26);
     enc.write_header()
         .unwrap()
         .write_image_data(&pixels)
         .unwrap();
     fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn remote_startup_distinguishes_configuration_errors_from_connection_failure() {
+    let dir = Scratch::new();
+    let token = dir.0.join("token");
+    let ca = dir.0.join("ca.pem");
+    // Port zero cannot designate a running service. Never use the caller's PVE settings.
+    let mut cmd = Command::new(EXE);
+    cmd.args(["--once", "--url", "https://127.0.0.1:0", "--node", "lab-1"])
+        .env_remove("PVE_TOKEN");
+    let check = |cmd: &mut Command, expected: &str| {
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let message = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            out.stdout.is_empty() && message.contains(expected),
+            "{message}"
+        );
+        assert!(!message.contains("fixture-only"));
+    };
+    check(&mut cmd, "Set --token-file");
+    cmd.arg("--token-file").arg(&token);
+    check(&mut cmd, "Cannot read token file");
+    fs::write(&token, "fixture-only").unwrap();
+    check(&mut cmd, "Expected user@realm");
+    fs::write(&token, "test@lab!sample=fixture-only\n").unwrap();
+    check(&mut cmd, "HTTPS connection failed");
+    cmd.arg("--ca").arg(&ca);
+    check(&mut cmd, "Cannot read CA file");
+    fs::write(ca, "invalid certificate").unwrap();
+    check(&mut cmd, "Invalid PEM certificate");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn local_snapshot_samples_linux_counters_and_marks_absent_devices() {
+    // The local source runs pvesh automatically on PVE. Keep this test host-only.
+    if Path::new("/usr/bin/pvesh").is_file() {
+        return;
+    }
+    let mut cmd = Command::new(EXE);
+    cmd.args(["--once", "--no-config", "--width", "152", "--height", "42"]);
+    let page = stdout(&mut cmd);
+    for label in ["LINUX", "CPU THREADS", "NETWORK", "/ root"] {
+        assert!(page.contains(label), "missing {label}");
+    }
+    let page = stdout(cmd.args(["--iface", "lo", "--disk", "absent-test-disk"]));
+    assert_eq!(page.matches("No matching device").count(), 1);
+    assert!(!page.contains("Waiting for counters"));
+    assert!(page.contains("peak ") && page.contains("   lo"));
+}
+
+#[test]
+fn diagnostic_commands_work_without_a_terminal_or_data_source() {
+    let probe = stdout(Command::new(EXE).arg("--probe"));
+    if cfg!(target_os = "linux") {
+        assert!(probe.contains("Use --display tty") && probe.contains("local Linux text console"));
+    } else {
+        assert!(probe.contains("This OS supports --display tty"));
+    }
+    let license = stdout(Command::new(EXE).arg("--font-license"));
+    assert_eq!(license, include_str!("../assets/OFL.txt"));
 }
 
 #[test]
@@ -80,6 +147,23 @@ fn redirected_dashboard_has_four_pages_and_a_wrapping_countdown() {
         assert!(page.lines().all(|line| line.len() == 152));
         assert!(page.contains(heading) && page.contains(&format!("1-4 {view}")));
         assert!(page.contains(&format!("r auto 00:12 > {next}")));
+    }
+}
+
+#[test]
+fn color_snapshots_use_the_selected_palette_and_reset_every_line() {
+    for (color, glyph, prefix) in [
+        ("256", "braille", "\x1b[38;5;"),
+        ("truecolor", "block", "\x1b[38;2;"),
+    ] {
+        let page = stdout(demo().env_remove("NO_COLOR").args([
+            "--once", "--width", "120", "--height", "32", "--glyphs", glyph, "--color", color,
+        ]));
+        assert!(page.contains(prefix));
+        assert_eq!(page.lines().count(), 32);
+        assert!(page.lines().all(|line| line.ends_with("\x1b[0m")));
+        let braille = page.contains(|c| ('\u{2800}'..='\u{28ff}').contains(&c));
+        assert_eq!(braille, glyph == "braille");
     }
 }
 
@@ -127,6 +211,11 @@ fn player_uses_local_pack_and_reports_invalid_input() {
     for key in ["LOOP  01 / 02", "sample", "Up/Dn panel", "<> clip"] {
         assert!(page.contains(key), "{key}");
     }
+    let blocks = stdout(cmd.args([
+        "--glyphs", "braille", "--color", "plain", "--motion", "prism",
+    ]));
+    assert!(blocks.contains('█') && !blocks.contains('\x1b'));
+    assert!(!blocks.contains(|c| ('\u{2800}'..='\u{28ff}').contains(&c)));
     fs::write(&file, b"HTL1\x02").unwrap();
     let r = cmd.output().unwrap();
     assert_eq!(r.status.code(), Some(1));

@@ -411,4 +411,18 @@ mod tests {
         assert_eq!(rates(&b, &a, 2.), None);
         assert_eq!(rates(&a, &Meters::new(), 1.), None);
     }
+
+    #[test]
+    fn aggregate_rates_require_the_same_devices_and_monotone_counters() {
+        let before = Meters::from([("a".into(), (10, 20)), ("b".into(), (20, 50))]);
+        let mut after = Meters::from([("a".into(), (40, 60)), ("b".into(), (30, 80))]);
+        assert_eq!(group(&after, "ports"), "2 ports");
+        assert_eq!(rates(&after, &before, 2.), Some((20., 35.)));
+        assert_eq!(rates(&after, &before, 0.), None);
+        after.insert("b".into(), (30, 0));
+        assert_eq!(rates(&after, &before, 2.), None);
+        after.remove("b");
+        after.insert("c".into(), (30, 80));
+        assert_eq!(rates(&after, &before, 2.), None);
+    }
 }

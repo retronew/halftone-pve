@@ -359,11 +359,22 @@ mod tests {
         v.x = 0;
         v.bpp = 32;
         v.channels = [chan(16, 8), chan(8, 8), chan(0, 8), chan(24, 8)];
-        pack(&[0xabc012], &mut bytes, validate(f, v).unwrap());
+        let native = validate(f, v).unwrap();
+        assert!(native.native_rgb());
+        pack(&[0xabc012], &mut bytes, native);
         assert_eq!(bytes, [0x12, 0xc0, 0xab, 255]);
 
-        v.bpp = 24;
         v.channels[3] = Channel::default();
+        assert!(validate(f, v).unwrap().native_rgb());
+        v.channels.swap(0, 2);
+        let swapped = validate(f, v).unwrap();
+        assert!(!swapped.native_rgb());
+        pack(&[0xabc012], &mut bytes, swapped);
+        assert_eq!(bytes, [0xab, 0xc0, 0x12, 0]);
+
+        v.channels.swap(0, 2);
+        v.bpp = 24;
+        assert!(!validate(f, v).unwrap().native_rgb());
         let mut row = [0; 6];
         pack(&[0xabcdef, 0x234567], &mut row, validate(f, v).unwrap());
         assert_eq!(row, [0xef, 0xcd, 0xab, 0x67, 0x45, 0x23]);

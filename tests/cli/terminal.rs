@@ -18,6 +18,21 @@ struct Session {
 
 impl Session {
     fn start(dir: &Scratch) -> Self {
+        Self::launch(
+            dir,
+            "xterm",
+            &[
+                "--color",
+                "plain",
+                "--interval",
+                "60",
+                "--config",
+                "settings.json",
+            ],
+        )
+    }
+
+    fn launch(dir: &Scratch, term: &str, args: &[&str]) -> Self {
         let size = libc::winsize {
             ws_row: 42,
             ws_col: 152,
@@ -52,9 +67,14 @@ impl Session {
             });
         }
         let child = command
-            .args(["--demo", "--interval", "60", "--color", "plain", "--config"])
-            .arg(dir.0.join("settings.json"))
-            .env("TERM", "xterm")
+            .current_dir(&dir.0)
+            .arg("--demo")
+            .args(args)
+            .env_remove("COLORTERM")
+            .env_remove("NO_COLOR")
+            .env("HOME", &dir.0)
+            .env("XDG_CONFIG_HOME", dir.0.join("config"))
+            .env("TERM", term)
             .stdin(slave.try_clone().unwrap())
             .stdout(slave)
             .spawn()
@@ -62,13 +82,13 @@ impl Session {
         Self { master, child }
     }
 
-    fn expect(&mut self, key: &[u8], labels: &[&str]) {
+    fn expect(&mut self, key: &[u8], labels: &[&str]) -> String {
         self.master.write_all(key).unwrap();
         let start = Instant::now();
         let mut frame = Vec::new();
         let mut full_redraw = key.is_empty();
         let mut buf = [0; 16384];
-        while start.elapsed() < Duration::from_secs(5) {
+        while start.elapsed() < Duration::from_secs(10) {
             match self.master.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
@@ -98,8 +118,11 @@ impl Session {
                         .replace("\x1b[1m", "")
                         .replace("\x1b[22m", "");
                     if labels.iter().all(|s| last.contains(s)) {
-                        return;
+                        return last;
                     }
+                    // A timer or a pending sample may have drawn before the key.
+                    // Ask for a fresh screen after the next completed diff.
+                    full_redraw = false;
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
                     sleep(Duration::from_millis(5));
@@ -168,7 +191,10 @@ fn arrows_keep_clip_and_panel_independent_and_restore_manual_view() {
         &["1-4 inventory", "r hold 00:30 > overview", "LOOP  01 / 02"],
     );
     app.expect(b"2", &["1-4 compute", "r hold 00:30 > flow"]);
-    app.expect(b"e", &["1-4 inventory", "PAUSED"]);
+    app.expect(b"?", &["Left panel (or 1-4)", "Change clip", "Rotate left"]);
+    // The guide consumes Right. Escape closes the guide before leaving the player.
+    app.expect(b"\x1b[C\x1b", &["1-4 compute", "LOOP  01 / 02", "PAUSED"]);
+    app.expect(b"\x1b", &["1-4 inventory", "PAUSED"]);
     app.quit();
 
     let mut reopened = Session::start(&dir);
@@ -176,4 +202,58 @@ fn arrows_keep_clip_and_panel_independent_and_restore_manual_view() {
     pack(&dir.0.join("second.loops"));
     reopened.expect(b"e", &["Need one valid .loops"]);
     reopened.quit();
+}
+
+#[test]
+fn automatic_rendering_matches_console_and_terminal_capabilities() {
+    let dir = Scratch::new();
+    fs::copy(EXE, dir.0.join("halftone")).unwrap();
+    for (term, rgb, braille) in [
+        ("linux", false, false),
+        ("xterm-256color", false, true),
+        ("xterm", true, true),
+    ] {
+        let mut app = Session::launch(&dir, term, &["--no-config"]);
+        let screen = app.expect(b"", &["HALFTONE"]);
+        assert_eq!(screen.contains("\x1b[38;2;"), rgb, "{term}");
+        assert_eq!(screen.contains("\x1b[38;5;"), !rgb, "{term}");
+        let dots = screen.contains(|c| ('\u{2800}'..='\u{28ff}').contains(&c));
+        assert_eq!(dots, braille, "{term}");
+        app.quit();
+    }
+}
+
+#[test]
+fn live_rotation_advances_only_the_panel_and_saves_preferences_before_exit() {
+    let dir = Scratch::new();
+    fs::copy(EXE, dir.0.join("halftone")).unwrap();
+    pack(&dir.0.join("sample.loops"));
+    let mut app = Session::launch(
+        &dir,
+        "linux",
+        &[
+            "--color",
+            "plain",
+            "--interval",
+            "0.5",
+            "--rotate",
+            "5",
+            "--view",
+            "inventory",
+            "--motion",
+            "smooth",
+            "--loops",
+            "sample.loops",
+        ],
+    );
+    app.expect(b"", &["1-4 overview", "r auto", "LOOP  01 / 02"]);
+    app.expect(b"T", &["crimson", "r auto"]);
+    app.expect(b"", &["1-4 compute", "r auto", "> flow", "LOOP  01 / 02"]);
+    let path = dir.0.join("config/halftone/settings.json");
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["view"], "inventory");
+    assert_eq!(saved["theme"], "crimson");
+    assert_eq!(saved["rotate_seconds"], 5);
+    app.expect(b"e", &["1-4 inventory", "r auto", "> overview"]);
+    app.quit();
 }

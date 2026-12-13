@@ -39,6 +39,37 @@ fn moves_between_samples() {
 }
 
 #[test]
+fn growing_history_interpolates_without_moving_a_lone_sample_or_stretching_on_resize() {
+    let mut m = Model::default();
+    let mut sample = Sample::new("lab", "LINUX");
+    sample.cpu = Some(0.25);
+    m.push(sample.clone());
+    let scene = |m: &Model, width| ui::build(width, 42, m, &View::default(), "pixel");
+    let cpu_at_right = |frame: &ui::Scene| {
+        frame.art.iter().find_map(|a| match a {
+            Art::Plot(p) => p.point(10, 11),
+            _ => None,
+        })
+    };
+    let first = scene(&m, 152);
+    let mut lone = first.clone();
+    lone.tween(&first, 0.5);
+    assert_eq!(cpu_at_right(&lone), Some((0.25, 0.)));
+    sample.cpu = Some(0.75);
+    m.push(sample);
+    for (width, phase, expected) in [
+        (152, 0., 0.25),
+        (152, 0.5, 0.5),
+        (152, 1., 0.75),
+        (80, 0.5, 0.75),
+    ] {
+        let mut frame = scene(&m, width);
+        frame.tween(&first, phase);
+        assert_eq!(cpu_at_right(&frame), Some((expected, 0.)));
+    }
+}
+
+#[test]
 fn page_controls_and_transitions() {
     let mut v = View::default();
     for _ in 0..ui::THEME_NAMES.len() {
@@ -299,6 +330,137 @@ fn countdown_fits_warnings_and_shows_the_next_page() {
         line.contains("long error") && line.contains("q quit") && line.contains("r hold 00:07"),
         "{line}"
     );
+}
+
+#[test]
+fn outage_keeps_the_dashboard_visible_and_recovery_resumes_rotation() {
+    let view = View {
+        rotate: true,
+        ..View::default()
+    };
+    let text = |model: &Model| {
+        let scene = ui::build(152, 42, model, &view, "ascii").with_countdown(8);
+        let frame = glyph::render(scene, "ascii", "plain");
+        frame.content.iter().map(|c| c.symbol()).collect::<String>()
+    };
+    let mut m = Model::default();
+    assert!(text(&m).contains("Connecting..."));
+    m.error = "offline".into();
+    assert!(text(&m).contains("offline  /  retrying"));
+
+    let mut sample = Sample::new("lab", "API");
+    sample.swap = Some((0., 0.));
+    sample.inv = data::parse_inventory(
+        &serde_json::json!([
+            {"type":"storage","node":"lab","storage":"backup","status":"unknown"},
+            {"type":"lxc","node":"lab","vmid":12,"name":"db","status":"paused"},
+            {"type":"qemu","node":"lab","vmid":13,"name":"web","status":"running"}
+        ]),
+        "lab",
+    )
+    .unwrap();
+    m.push(sample.clone());
+    let first = text(&m);
+    for label in [
+        "Waiting for counters",
+        "paused",
+        "backup",
+        "unknown",
+        "SWAP off",
+        "r auto 00:08",
+    ] {
+        assert!(first.contains(label), "missing {label}");
+    }
+    m.error = "node unavailable".into();
+    let stale = text(&m);
+    for label in ["STALE", "node unavailable", "backup", "web", "r hold 00:08"] {
+        assert!(stale.contains(label), "missing {label}");
+    }
+    sample.net = Some((data::M, 0.));
+    m.push(sample);
+    let recovered = text(&m);
+    assert!(recovered.contains("r auto 00:08") && recovered.contains("1 MiB/s"));
+    assert!(!recovered.contains("STALE") && !recovered.contains("node unavailable"));
+}
+
+#[test]
+fn cpu_history_tracks_core_ids_and_keeps_missing_samples_distinct_from_zero() {
+    let mut m = Model::default();
+    let mut s = Sample::new("host", "LINUX");
+    s.cores = vec![("2".into(), Some(0.5))];
+    s.load = vec![0.];
+    m.push(s.clone());
+    s.cores.clear();
+    s.load.clear();
+    m.push(s.clone());
+    s.cores = vec![("0".into(), Some(0.95)), ("2".into(), Some(0.))];
+    s.load = vec![1.];
+    m.push(s);
+    let mut canvas = pixel::Canvas::new(960, 540).unwrap();
+    let (w, h) = canvas.layout();
+    let mut v = View {
+        screen: 1,
+        ..View::default()
+    };
+    let scene = ui::build(w, h, &m, &v, "pixel");
+    let heat = scene
+        .art
+        .iter()
+        .find_map(|a| match a {
+            Art::Heat(h) => Some(h),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(heat.rows[0], [None, None, Some(95)]);
+    assert_eq!(heat.rows[1], [Some(50), None, Some(0)]);
+    let load = scene
+        .art
+        .iter()
+        .find_map(|a| match a {
+            Art::Plot(p) => Some(p),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(load.point(0, 5), Some((0., 0.)));
+    assert_eq!(load.point(2, 5), None);
+    assert_eq!(load.point(4, 5), Some((1., 0.)));
+    canvas.draw(&scene);
+    assert!(canvas.rgb.contains(&heat.ink(95)));
+    v.press('4');
+    let scene = ui::build(w, h, &m, &v, "ascii");
+    let text = scene
+        .buf
+        .content
+        .iter()
+        .map(|c| c.symbol())
+        .collect::<String>();
+    assert!(text.contains("CPU THREADS") && text.contains("No storage pools visible"));
+}
+
+#[test]
+fn compact_player_falls_back_when_temperature_and_pools_are_unavailable() {
+    let mut m = Model::default();
+    let mut sample = Sample::new("lab", "LINUX");
+    sample.ram = Some((1., 4.));
+    m.push(sample);
+    let mut view = View {
+        player: true,
+        panel: 1,
+        ..View::default()
+    };
+    for labels in [
+        ["HOST HISTORY", "RAM  25.0%"],
+        ["NETWORK", "DISK I/O"],
+        ["GUESTS", "DISK I/O"],
+    ] {
+        let scene = ui::build(80, 24, &m, &view, "ascii");
+        let frame = glyph::render(scene, "ascii", "plain");
+        let text = frame.content.iter().map(|c| c.symbol()).collect::<String>();
+        for label in labels {
+            assert!(text.contains(label), "missing {label}");
+        }
+        view.advance();
+    }
 }
 
 #[test]
