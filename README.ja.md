@@ -60,7 +60,7 @@ chmod +x ./halftone
 
 ## アニメーションと自動切り替え
 
-直結モニターでネオン配色と光の演出を試す例です。概要画面のまま使うには `--rotate 20` を外します。
+直結モニターでネオン配色と光の演出を試す例です。概要画面に固定するには `--rotate 20` を `--no-rotate --view overview` に置き換えます。
 
 ~~~sh
 ./halftone --display fb --motion glow --theme neon --fps 30 --rotate 20
@@ -80,8 +80,16 @@ chmod +x ./halftone
 > `r auto 00:12 > compute` は、あと 12 秒で Compute 画面に移るという意味です。下部に残り時間を分と秒で表示し、横幅が 112 桁以上なら次の画面名も表示します。
 
 - **スペース**で一時停止したとき、ヘルプを開いたとき、データが `STALE` になったときは `hold` と表示します。復帰すると残り時間から再開します。
-- 手動で別の画面に移るとカウントを最初からやり直します。配色やアニメーションを変えても残り時間は維持されます。キー操作の設定は終了時にリセットされます。
+- 手動で別の画面に移るとカウントを最初からやり直します。配色やアニメーションを変えても残り時間は維持されます。
 - アニメーションを切っていても、測定間隔が長くても、残り時間は毎秒更新されます。PVE への問い合わせは増えません。
+
+### 表示設定の保存
+
+対話モードでは配色、ディザの種類、アニメーション、フレームレート、手動で選んだ初期画面、自動切り替えの有無と間隔、ゲストの並び順、コア一覧の表示設定を記憶します。最後の変更から約 0.5 秒後と正常終了時に保存します。次の起動時にカウントを最初から始めます。自動切り替え、一時停止、ヘルプ、プレーヤーは初期画面に影響しません。
+
+- Linux では `$XDG_CONFIG_HOME/halftone`（既定は `~/.config/halftone`）に端末用の `settings.json` とフレームバッファ用の `settings-fb.json` を保存します。直結モニターでは引き続き `--display fb` を指定します。Windows では `%APPDATA%\halftone\settings.json` を使います。
+- 明示した表示オプションを優先し、その値も保存します。`--config FILE` で別のファイルを指定できます。`--no-config` は既定値で起動し、設定を読み書きしません。`--no-rotate` は間隔を保ったまま自動切り替えを停止します。`--once`、`--png`、出力のリダイレクト時は設定を読み書きしません。
+- 保存対象は表示設定だけです。接続情報、トークン、アニメーションのパスは保存しません。ファイルが壊れている場合は上書きせずに既定値を使い、終了時に警告します。
 
 ### 画面の見方
 
@@ -168,7 +176,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## リリース
 
-[リリースワークフロー](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml)は `v0.3.2` のようなバージョンタグをプッシュすると実行されます。`Cargo.toml`、`Cargo.lock`、リリースノートを更新してコミットとプッシュを済ませ、`jq` を用意して対象コミットにタグを付けます。
+[リリースワークフロー](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml)は `v0.3.3` のようなバージョンタグをプッシュすると実行されます。`Cargo.toml`、`Cargo.lock`、リリースノートを更新してコミットとプッシュを済ませ、`jq` を用意して対象コミットにタグを付けます。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

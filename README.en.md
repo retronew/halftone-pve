@@ -60,7 +60,7 @@ Run `./halftone --display fb --demo` or `./halftone --demo` to preview the layou
 
 ## Motion and rotation
 
-Try neon with glow on a dedicated display. Omit `--rotate 20` to stay on the overview.
+Try neon with glow on a dedicated display. Replace `--rotate 20` with `--no-rotate --view overview` to stay on the overview.
 
 ~~~sh
 ./halftone --display fb --motion glow --theme neon --fps 30 --rotate 20
@@ -80,8 +80,16 @@ Press **r** to cycle every 30 seconds. Press it again to stop. Start with `--rot
 > `r auto 00:12 > compute` means the Compute view opens in 12 seconds. The footer shows minutes and seconds. At 112 columns or wider, it also names the next view.
 
 - Pausing with **Space**, opening help or entering `STALE` puts the timer on `hold`. It resumes with the time left.
-- Switching to another view manually restarts the timer. Changing colors or motion preserves it. Keyboard settings last for the current session.
+- Switching to another view manually restarts the timer. Changing colors or motion preserves it.
 - The timer updates once per second, even with motion off or a longer sampling interval. It makes no extra PVE requests.
+
+### Saved display preferences
+
+Interactive sessions remember the palette, dither mode, motion, frame rate, manually selected starting view, rotation and interval, guest sorting and core list preference. Changes are saved after half a second of inactivity and on normal exit. The countdown starts fresh on launch. Automatic page changes, pause, help and the player leave the starting view alone.
+
+- Linux stores `settings.json` for terminals and `settings-fb.json` for the framebuffer under `$XDG_CONFIG_HOME/halftone` (default `~/.config/halftone`). Keep using `--display fb` on a dedicated display. Windows uses `%APPDATA%\halftone\settings.json`.
+- Explicit display preferences take priority and are saved. Use `--config FILE` for a separate profile or `--no-config` to start from defaults and skip all settings reads and writes. `--no-rotate` disables rotation and keeps its interval. `--once`, `--png` and redirected output always skip settings.
+- The file contains only display preferences. Connection details, tokens and pack paths stay out of it. An invalid file is left intact. HALFTONE uses defaults and reports the problem on exit.
 
 ### Views
 
@@ -168,7 +176,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## Releasing
 
-The [release workflow](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) runs on version tags such as `v0.3.2`. Update `Cargo.toml`, `Cargo.lock` and the release notes, then commit and push. Tag the matching commit using these commands with `jq` installed.
+The [release workflow](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) runs on version tags such as `v0.3.3`. Update `Cargo.toml`, `Cargo.lock` and the release notes, then commit and push. Tag the matching commit using these commands with `jq` installed.
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

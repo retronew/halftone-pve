@@ -9,6 +9,7 @@ mod loops;
 mod motion;
 mod pixel;
 mod rotation;
+mod settings;
 mod ui;
 
 #[cfg(target_os = "linux")]
@@ -78,8 +79,15 @@ struct Args {
     /// Print the license for the embedded JetBrains Mono font
     #[arg(long)]
     font_license: bool,
-    #[arg(long,default_value="arcade",value_parser=ui::THEME_NAMES)]
-    theme: String,
+    /// Store interactive display preferences in this file
+    #[arg(long, value_name = "FILE", conflicts_with = "no_config")]
+    config: Option<PathBuf>,
+    /// Use built-in defaults and skip reading or writing preferences
+    #[arg(long)]
+    no_config: bool,
+    /// Palette (default arcade)
+    #[arg(long,value_parser=ui::THEME_NAMES)]
+    theme: Option<String>,
     /// Default smooth for fb and off for terminals
     #[arg(long,value_parser=ui::MOTIONS)]
     motion: Option<String>,
@@ -87,16 +95,19 @@ struct Args {
     #[arg(long,value_parser=clap::value_parser!(u32).range(5..=60))]
     fps: Option<u32>,
     /// First dashboard page
-    #[arg(long,default_value="overview",value_parser=ui::VIEWS)]
-    view: String,
+    #[arg(long,value_parser=ui::VIEWS)]
+    view: Option<String>,
     /// Show a countdown and switch pages every N seconds (r toggles, default 30 s)
     #[arg(long,value_parser=clap::value_parser!(u32).range(5..=3600))]
     rotate: Option<u32>,
+    /// Disable rotation without forgetting its interval
+    #[arg(long, conflicts_with = "rotate")]
+    no_rotate: bool,
     /// Start with a local animation pack. Press e to toggle the player.
     #[arg(long)]
     loops: Option<PathBuf>,
-    #[arg(long,default_value="gradient",value_parser=["gradient","dots","hatch"])]
-    mode: String,
+    #[arg(long,value_parser=ui::MODES)]
+    mode: Option<String>,
     #[arg(long,default_value="auto",value_parser=["auto","ascii","block","braille"])]
     glyphs: String,
     #[arg(long,default_value="auto",value_parser=["auto","16","256","truecolor","plain"])]
@@ -271,7 +282,8 @@ fn interactive(
     a: &Args,
     mut input: Input,
     mut m: Model,
-    mut view: ui::View,
+    mut prefs: settings::Preferences,
+    mut store: settings::Store,
     dt: Duration,
 ) -> Result<()> {
     ensure!(
@@ -318,9 +330,11 @@ fn interactive(
     let mut backend = CrosstermBackend::new(io::BufWriter::new(io::stdout()));
     let mut prev: Option<Buffer> = None;
     let mut frozen = None;
-    let fps = a.fps.unwrap_or(if a.display == "fb" { 24 } else { 12 });
+    let mut view = prefs.view.clone();
+    let mut save_after = None;
+    let fps = prefs.fps;
     let period = Duration::from_secs_f64(1. / fps as f64);
-    let mut rotation = rotation::Rotation::new(a.rotate.unwrap_or(30));
+    let mut rotation = rotation::Rotation::new(prefs.seconds);
     let mut last_seconds = None;
     let mut stage = motion::Stage::new(dt);
     let mut wipe = motion::Wipe::default();
@@ -340,6 +354,10 @@ fn interactive(
             }
         }
         let now = Instant::now();
+        if save_after.is_some_and(|when| now >= when) {
+            store.save(&prefs);
+            save_after = None;
+        }
         let running = view.rotate
             && !view.paused
             && !view.help
@@ -506,6 +524,13 @@ fn interactive(
                 if c == ' ' {
                     frozen = view.paused.then(|| m.clone());
                 }
+                if matches!(
+                    c,
+                    't' | 'T' | 'd' | 'a' | 'r' | 's' | 'c' | '1'..='3' | '<' | '>'
+                ) {
+                    prefs.remember(&view, c);
+                    save_after = Some(Instant::now() + Duration::from_millis(500));
+                }
                 if old != view {
                     if old.screen != view.screen || old.rotate != view.rotate {
                         rotation.reset();
@@ -525,6 +550,8 @@ fn interactive(
     #[cfg(target_os = "linux")]
     drop(display);
     drop(guard);
+    store.save(&prefs);
+    store.report();
     Ok(())
 }
 
@@ -564,27 +591,11 @@ fn run() -> Result<()> {
     } else {
         Model::default()
     };
-    let view = ui::View {
-        screen: ui::VIEWS.iter().position(|n| *n == args.view).unwrap(),
-        motion: args
-            .motion
-            .as_ref()
-            .map_or(usize::from(args.display == "fb"), |motion| {
-                ui::MOTIONS.iter().position(|n| *n == motion).unwrap()
-            }),
-        rotate: args.rotate.is_some(),
-        player: args.loops.is_some(),
-        theme: ui::THEME_NAMES
-            .iter()
-            .position(|n| *n == args.theme)
-            .unwrap(),
-        mode: ui::MODES.iter().position(|n| *n == args.mode).unwrap(),
-        ..Default::default()
-    };
+    let (prefs, store) = settings::Store::load(&args, snap);
     if snap {
-        once(&args, source, model, &view)
+        once(&args, source, model, &prefs.view)
     } else {
-        interactive(&args, source, model, view, dt)
+        interactive(&args, source, model, prefs, store, dt)
     }
 }
 fn main() {

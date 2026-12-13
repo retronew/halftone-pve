@@ -63,7 +63,7 @@ chmod +x ./halftone
 
 ## 动效和轮播
 
-建议在直连显示器试用霓虹主题和流光。希望持续显示总览时去掉 --rotate 20。
+建议在直连显示器试用霓虹主题和流光。想固定显示总览，可把 `--rotate 20` 换成 `--no-rotate --view overview`。
 
 ~~~sh
 ./halftone --display fb --motion glow --theme neon --fps 30 --rotate 20
@@ -83,8 +83,16 @@ chmod +x ./halftone
 > `r auto 00:12 > compute` 表示还有 12 秒切到计算页。底栏按分、秒倒计时，宽度达到 112 列时还会显示下一页名称。
 
 - 按空格暂停、打开帮助或数据标记为 `STALE` 时，底栏显示 `hold` 并保留剩余时间，恢复后继续。
-- 手动切到另一页会重新计时。切换主题和动效不打断倒计时。按键设置仅在本次运行中生效。
+- 手动切到另一页会重新计时。切换主题和动效不打断倒计时。
 - 即使关闭动效或采样间隔超过一秒，倒计时也会每秒更新，不额外请求 PVE。
+
+### 记住显示设置
+
+交互模式会保存主题、点阵样式、动效、帧率、手动选择的起始页、轮播开关和间隔、来宾排序及核心列表偏好。最后一次调整后约半秒自动保存，正常退出时也会保存。下次启动会重新倒计时。自动翻页、暂停、帮助和播放器状态不影响起始页。
+
+- Linux 在 `$XDG_CONFIG_HOME/halftone`（默认 `~/.config/halftone`）下保存，普通终端用 `settings.json`，直连屏幕用 `settings-fb.json`。直连屏幕仍需加 `--display fb`。Windows 使用 `%APPDATA%\halftone\settings.json`。
+- 启动参数优先，也会保存。用 `--config FILE` 指定单独的配置文件，或加 `--no-config` 临时使用默认值并跳过读写。`--no-rotate` 关闭轮播，保留间隔。`--once`、`--png` 和重定向输出始终跳过配置。
+- 配置只包含显示偏好，不含连接信息、令牌和动画路径。文件损坏时保留原文件并使用默认值，退出时提示。
 
 ### 三个页面
 
@@ -171,7 +179,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## 发布版本
 
-[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修订号` 形式的 Git 标签时运行，例如 `v0.3.2`。以下发布命令需要 jq。发布前更新 Cargo.toml、Cargo.lock 和版本说明，提交并推送代码，再在该提交上创建匹配的标签。
+[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修订号` 形式的 Git 标签时运行，例如 `v0.3.3`。以下发布命令需要 jq。发布前更新 Cargo.toml、Cargo.lock 和版本说明，提交并推送代码，再在该提交上创建匹配的标签。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')
