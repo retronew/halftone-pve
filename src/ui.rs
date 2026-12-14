@@ -34,7 +34,8 @@ pub const THEME_NAMES: [&str; 12] = [
     "arcade", "lagoon", "ember", "neon", "phosphor", "sakura", "glacier", "amber", "acid", "iris",
     "mono", "crimson",
 ];
-pub const VIEWS: [&str; 4] = ["overview", "compute", "flow", "inventory"];
+pub const VIEWS: [&str; 5] = ["overview", "compute", "flow", "inventory", "gpu"];
+pub const GPU: usize = VIEWS.len() - 1;
 pub const MOTIONS: [&str; 4] = ["off", "smooth", "glow", "prism"];
 pub const PRISM: usize = 3;
 pub const MODES: [&str; 3] = ["gradient", "dots", "hatch"];
@@ -52,6 +53,7 @@ pub fn mix(a: u32, b: u32, t: f64) -> u32 {
 }
 #[derive(Default, Clone, PartialEq)]
 pub struct View {
+    pub gpu: bool,
     pub screen: usize,
     pub motion: usize,
     pub rotate: bool,
@@ -69,6 +71,25 @@ pub struct View {
     pub paused: bool,
 }
 impl View {
+    pub fn sync_gpus(&mut self, model: &Model, disabled: bool) {
+        if let Some(s) = &model.current {
+            self.gpu = !disabled && !s.gpus.is_empty();
+            if !self.gpu {
+                if self.screen == GPU {
+                    self.screen = 0;
+                }
+                if self.panel == GPU {
+                    self.panel = 0;
+                }
+            }
+        }
+    }
+    fn count(&self) -> usize {
+        if self.gpu { VIEWS.len() } else { GPU }
+    }
+    fn keys(&self) -> &'static str {
+        if self.gpu { "1-5" } else { "1-4" }
+    }
     pub fn advance(&mut self) {
         self.press(if self.player { '↓' } else { '>' });
     }
@@ -92,15 +113,17 @@ impl View {
             'r' => self.rotate = !self.rotate,
             'h' | '?' => self.help = !self.help,
             '↑' | '↓' if !self.player || self.help => {}
-            '1'..='4' | '>' | '<' | '↑' | '↓' => {
+            '5' if !self.gpu => {}
+            '1'..='5' | '>' | '<' | '↑' | '↓' => {
+                let count = self.count();
                 let (index, page) = if self.player {
                     (&mut self.panel, &mut self.panel_page)
                 } else {
                     (&mut self.screen, &mut self.page)
                 };
                 *index = match c {
-                    '>' | '↓' => (*index + 1) % VIEWS.len(),
-                    '<' | '↑' => (*index + VIEWS.len() - 1) % VIEWS.len(),
+                    '>' | '↓' => (*index + 1) % count,
+                    '<' | '↑' => (*index + count - 1) % count,
                     _ => c as usize - '1' as usize,
                 };
                 *page = 0;
@@ -250,7 +273,7 @@ impl Scene {
         };
         self.art.push(Art::Bar(Area { x, y, w, h: 1 }, val, ink));
     }
-    fn tag(&mut self, x: usize, y: usize, head: &str, val: String, c: u32) {
+    fn tag(&mut self, x: usize, y: usize, head: &str, val: impl AsRef<str>, c: u32) {
         self.put(x, y, head, c);
         self.put(x + head.len() + 1, y, val, FG);
     }
@@ -812,6 +835,8 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
         ui.flow(full, m, s, c);
     } else if v.screen == 3 {
         ui.inventory(full, m, s, v, c);
+    } else if v.screen == GPU && !s.gpus.is_empty() {
+        ui.graphics(full, m, s, v.page, c);
     } else {
         let body = footer - y - 2 - 4 * pad;
         let hi = (body * 39 + 50) / 100;
@@ -850,7 +875,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
         let held = v.help || v.paused || !m.error.is_empty();
         let next = if w >= 112 {
             let current = if v.player { v.panel } else { v.screen };
-            let name = VIEWS[(current + 1) % VIEWS.len()];
+            let name = VIEWS[(current + 1) % v.count()];
             format!(" > {name}")
         } else {
             String::new()
@@ -883,7 +908,8 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
         if v.player && !v.help {
             let mut pos = x;
             for (key, label) in [
-                ("1-4", VIEWS[v.panel]),
+                (v.keys(), VIEWS[v.panel]),
+                ("n", if v.panel == GPU { "GPU" } else { "next" }),
                 ("Up/Dn", "panel"),
                 ("<>", "clip"),
                 ("e", "back"),
@@ -892,11 +918,11 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
                 ("space", if v.paused { "play" } else { "pause" }),
                 ("t", "theme"),
                 ("a", MOTIONS[v.motion]),
-                ("n", "next"),
                 ("q", "quit"),
             ] {
                 if key == "r" && v.rotate
-                    || key == "n" && !matches!(v.panel, 1 | 3)
+                    || key == "n"
+                        && !(matches!(v.panel, 1 | 3) || v.panel == GPU && s.gpus.len() > 1)
                     || key == "a" && v.motion == PRISM
                 {
                     continue;
@@ -910,7 +936,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
                     pos + key.len() + 1,
                     footer + 1,
                     label,
-                    if key == "1-4" || key == "x" && v.motion == PRISM {
+                    if key == v.keys() || key == "x" && v.motion == PRISM {
                         c[0]
                     } else {
                         MUTED
@@ -937,7 +963,8 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
         }
         let mut pos = x;
         for (key, label) in [
-            ("1-4", if v.help { "back" } else { VIEWS[v.screen] }),
+            (v.keys(), if v.help { "back" } else { VIEWS[v.screen] }),
+            ("n", if v.screen == GPU { "GPU" } else { "next" }),
             ("a", MOTIONS[v.motion]),
             ("t", "theme"),
             ("?", "keys"),
@@ -946,14 +973,13 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
             ("space", if v.paused { "resume" } else { "pause" }),
             ("x", "prism"),
             ("d", "dither"),
-            ("n", "next"),
             ("s", "sort"),
             ("c", if v.cores { "guests" } else { "cores" }),
         ] {
             if key == "r" && v.rotate
                 || key == "c" && (s.inv.guests.is_empty() || s.cores.is_empty())
                 || matches!(key, "s" | "c") && !matches!(v.screen, 0 | 3)
-                || key == "n" && v.screen == 2
+                || key == "n" && (v.screen == 2 || v.screen == GPU && s.gpus.len() < 2)
                 || key == "d" && matches!(backend, "block" | "ascii")
             {
                 continue;
@@ -966,7 +992,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
                 pos + key.len() + 1,
                 footer + 1,
                 label,
-                if key == "a" || key == "1-4" {
+                if key == "a" || key == v.keys() {
                     c[0]
                 } else {
                     MUTED
@@ -978,6 +1004,8 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
     }
     ui
 }
+#[path = "graphics.rs"]
+mod graphics;
 #[path = "panels.rs"]
 mod panels;
 

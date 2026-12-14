@@ -28,6 +28,7 @@ impl Session {
                 "60",
                 "--config",
                 "settings.json",
+                "--no-gpu",
             ],
         )
     }
@@ -246,14 +247,36 @@ fn live_rotation_advances_only_the_panel_and_saves_preferences_before_exit() {
             "sample.loops",
         ],
     );
-    app.expect(b"", &["1-4 overview", "r auto", "LOOP  01 / 02"]);
+    app.expect(b"", &["1-5 overview", "r auto", "LOOP  01 / 02"]);
     app.expect(b"T", &["crimson", "r auto"]);
-    app.expect(b"", &["1-4 compute", "r auto", "> flow", "LOOP  01 / 02"]);
+    app.expect(b"", &["1-5 compute", "r auto", "> flow", "LOOP  01 / 02"]);
     let path = dir.0.join("config/halftone/settings.json");
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(saved["view"], "inventory");
     assert_eq!(saved["theme"], "crimson");
     assert_eq!(saved["rotate_seconds"], 5);
-    app.expect(b"e", &["1-4 inventory", "r auto", "> overview"]);
+    app.expect(b"e", &["1-5 inventory", "r auto", "> gpu"]);
     app.quit();
+}
+
+#[test]
+fn gpu_selection_preserves_the_clip_and_restores_the_dashboard_page() {
+    let dir = Scratch::new();
+    fs::copy(EXE, dir.0.join("halftone")).unwrap();
+    pack(&dir.0.join("sample.loops"));
+    let start = || Session::launch(&dir, "xterm", &["--interval", "60", "--color", "plain"]);
+    let mut app = start();
+    app.expect(b"", &["1-5 overview"]);
+    app.expect(b"5", &["1-5 gpu", "GPU 1/2", "VRAM"]);
+    app.expect(b"n", &["GPU 2/2", "AMD Radeon"]);
+    app.expect(b"e", &["1-5 overview", "LOOP  01 / 02"]);
+    app.expect(b"\x1b[A", &["GPU 1/2", "1-5 gpu", "LOOP  01 / 02"]);
+    app.expect(b"n", &["GPU 2/2", "LOOP  01 / 02"]);
+    app.expect(b"\x1b[C", &["GPU 2/2", "LOOP  02 / 02"]);
+    app.expect(b"\x1b[B", &["1-5 overview", "LOOP  02 / 02"]);
+    app.expect(b"e", &["1-5 gpu", "GPU 2/2"]);
+    app.quit();
+    let mut restored = start();
+    restored.expect(b"", &["1-5 gpu", "GPU 1/2"]);
+    restored.quit();
 }

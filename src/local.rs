@@ -226,6 +226,7 @@ fn refresh(cache: &Mutex<Cache>, node: &str) {
 }
 
 pub struct Local {
+    gpu: crate::gpu::Monitor,
     node: String,
     ifaces: Vec<String>,
     drives: Vec<String>,
@@ -264,6 +265,11 @@ impl Local {
             }
         }
         Self {
+            gpu: if args.no_gpu {
+                Default::default()
+            } else {
+                crate::gpu::Monitor::new(args.gpu_feed.clone(), once)
+            },
             node,
             pve,
             cache,
@@ -279,6 +285,7 @@ impl Local {
 
     pub fn sample(&mut self) -> Result<Sample> {
         let mut s = Sample::new(&self.node, if self.pve { "LOCAL" } else { "LINUX" });
+        s.gpus = self.gpu.snapshot();
         let times = cpus()?;
         if let Some((cpu, sys, wait)) = self.cpu.get("cpu").and_then(|b| usage(&times["cpu"], b)) {
             s.cpu = Some(cpu);
@@ -364,6 +371,7 @@ mod tests {
     fn samples_use_cached_inventory_and_keep_missing_devices_unknown() {
         // Use Linux counters but supply the cache directly. Never spawn pvesh in tests.
         let mut local = Local {
+            gpu: Default::default(),
             node: "test".into(),
             ifaces: vec!["missing-test-interface".into()],
             drives: vec!["missing-test-disk".into()],

@@ -6,7 +6,7 @@
 
 ![HALFTONE 使用模拟指标演示四个页面的轮播与倒计时](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/motion.gif)
 
-[总览](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [逐线程热图](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [双向流量](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [来宾与存储](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/inventory.png) · [轮播倒计时](#轮播倒计时) · [快捷键](#快捷键) · [远程查看](#windows-演示和远程查看)
+[总览](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [逐线程热图](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [双向流量](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [来宾与存储](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/inventory.png) · [GPU](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/gpu.png) · [轮播倒计时](#轮播倒计时) · [快捷键](#快捷键) · [远程查看](#windows-演示和远程查看)
 
 预览图只含程序生成的模拟指标，GIF 已降帧以便网页播放。
 
@@ -32,7 +32,7 @@ cargo build --release --locked
 cargo run --release --locked -- --demo --theme neon --motion glow --rotate 20
 ~~~
 
-按 **1 / 2 / 3 / 4** 切页，**a** 切换动效，**t** 换色，**?** 显示主题与按键，**q** 退出。Linux 上直接运行 `./target/release/halftone` 读取本机指标。
+按 **1 / 2 / 3 / 4 / 5** 切页，**a** 切换动效，**t** 换色，**?** 显示主题与按键，**q** 退出。Linux 上直接运行 `./target/release/halftone` 读取本机指标。
 
 ## 在显卡直连的 PVE 机器上运行
 
@@ -94,7 +94,7 @@ chmod +x ./halftone
 - 启动参数优先，也会保存。用 `--config FILE` 指定单独的配置文件，或加 `--no-config` 临时使用默认值并跳过读写。`--no-rotate` 关闭轮播，保留间隔。`--once`、`--png` 和重定向输出始终跳过配置。
 - 配置只包含显示偏好，不含连接信息、令牌和动画路径。文件损坏时保留原文件并使用默认值，退出时提示。
 
-### 四个页面
+### 看板页面
 
 | 页面 | 主要指标 |
 | --- | --- |
@@ -102,8 +102,21 @@ chmod +x ./halftone
 | 2 · compute | 逻辑 CPU 热力图，每行一线程，从左到右由旧到新，右侧给出当前值。窄屏用 n 翻页。附 1 分钟负载曲线、I/O 等待和温度趋势。没有温度时改为内存，远程 API 显示主机各项占用率热力图 |
 | 3 · flow | 网络收发和磁盘读写使用镜像曲线，上方接收或读，下方发送或写。两侧共用纵轴。PEAK 与 MEAN 分别为有效样本的最高值和算术平均值。空间足够并有至少两笔有效读数时显示 P95 和直方图，横轴为从 0 到图表上限的速率，柱高表示各区间的相对样本数 |
 | 4 · inventory | 虚拟机与容器的状态、CPU 和内存占用，存储池用量，以及 CPU 和磁盘读写趋势。按 `n` 翻页 |
+| 5 · gpu | 显卡负载、显存、功耗和温度。按 `n` 切换显卡。 |
 
 启动时真实数据从空白历史开始积累，最多保留 121 个点。缺失指标显示空白或 --。演示模式预填历史。
+
+### 本机 GPU 与直通
+
+在 Linux 宿主机上运行 `./halftone --gpu-info` 可查看型号、PCI 地址、驱动和可读指标。检测到支持的显卡后，主看板和动画左侧都会增加第 **5** 页。使用 `--no-gpu`、远程 `--url` 或没有显卡时仍为四页。可用 `./halftone --demo --view gpu` 查看模拟数据。
+
+`lspci` 用于识别型号。宿主机驱动管理的 NVIDIA 卡通过 [nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/) 采集。[AMD](https://docs.kernel.org/gpu/amdgpu/thermal.html) 和 [Intel](https://docs.kernel.org/gpu/xe/xe_gt_freq.html) 读取 sysfs 和 hwmon。Intel 可能仅提供频率等部分指标，AMD APU 的功耗可能包含 CPU。缺失值显示为 `--`。
+
+绑定 `vfio-pci` 的显卡显示 `PASSTHROUGH`。HALFTONE 不连接虚拟机，也不改动驱动。可选参数 `--gpu-feed /run/halftone/gpu.json` 从宿主机本地文件补充直通卡数据。由外部采集器定期原子替换该文件，按**宿主机** PCI 地址匹配。仅接受 64 KiB 以内、修改时间不超过 10 秒的普通文件，不跟随文件符号链接。下例中的指标均可省略，显存用量和总量应成对提供。
+
+```json
+[{"pci":"0000:03:00.0","util_pct":42,"used_mib":1024,"total_mib":98304,"temp_c":54,"watts":176,"limit_w":600,"core_mhz":1700,"mem_mhz":14000,"fan_pct":34,"fan_rpm":1050,"enc_pct":0,"dec_pct":6}]
+```
 
 ## 数据来自哪里
 
@@ -136,7 +149,7 @@ chmod +x ./halftone
 | 键 | 功能 |
 | --- | --- |
 | q / Esc / Ctrl+C | 退出看板。帮助页按 Esc 返回 |
-| 1 / 2 / 3 / 4，Tab / Shift+Tab，左右方向键 | 选择页面，向前或向后切换 |
+| 1 / 2 / 3 / 4 / 5，Tab / Shift+Tab，左右方向键 | 选择页面，向前或向后切换 |
 | ↑ / ↓（播放时） | 切换左侧面板，左右键仍切换动画片段 |
 | a | 关闭 → 平滑 → 流光 → 炫彩，循环切换 |
 | x | 切换炫彩模式，再按一次返回之前的动效 |
@@ -146,7 +159,7 @@ chmod +x ./halftone
 | e | 打开或退出本地动画，左右键切换片段 |
 | d | 细点阵和像素模式下切换渐变、点阵、斜纹 |
 | c | 来宾列表和逻辑 CPU 视图切换，仅本机 |
-| n | 来宾、存储池和 CPU 线程各自翻到下一页 |
+| n | 来宾、存储池和 CPU 线程各自翻到下一页，在 GPU 页切换显卡 |
 | s | 按来宾 CPU 或内存使用量排序 |
 | 空格 | 冻结或恢复画面，后台继续采样 |
 
@@ -158,7 +171,7 @@ chmod +x ./halftone
 cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 clip2.mp4
 ~~~
 
-将一个 `.loops` 文件放在程序旁边，按 **e** 打开，左右键切换片段，空格暂停，**e** 或 **Esc** 返回。可用 `./halftone --loops my-pack.loops` 指定文件并直接打开。文件名会出现在屏幕上。播放时按 **r** 让左侧按原间隔自动轮播，按 **↑ / ↓** 循环切换左侧面板，也可按 **1–4** 依次选择总览、CPU 热图、网络与磁盘、来宾与存储。主看板保留原页和剩余时间。左侧换页不影响视频，空格暂停两边。
+将一个 `.loops` 文件放在程序旁边，按 **e** 打开，左右键切换片段，空格暂停，**e** 或 **Esc** 返回。可用 `./halftone --loops my-pack.loops` 指定文件并直接打开。文件名会出现在屏幕上。播放时按 **r** 让左侧按原间隔自动轮播，按 **↑ / ↓** 循环切换左侧面板，也可按 **1–4** 依次选择总览、CPU 热图、网络与磁盘、来宾与存储。按 **5** 查看显卡。主看板保留原页和剩余时间。左侧换页不影响视频，空格暂停两边。
 
 `--motion prism` 让图表和动画的颜色快速流动，文字和告警保留原色。普通终端使用分段渐变以减少传输量，SSH 下建议先用 `--fps 12`。
 
@@ -167,6 +180,8 @@ cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 cli
 转换器处理每段的前 10 秒，最多 24 段、合计 240 个压缩重复帧后的画面。适合白底、无声的短循环。播放时无需 FFmpeg。发行包只提供播放器，不含用户素材。
 
 ## 验证与离屏预览
+
+Linux 可在安装 `llvm-tools-preview` 后运行 `sh scripts/coverage.sh`。CI 按默认测试统计生产代码行覆盖率，低于上版的 3,661 / 3,845 时失败。
 
 `cargo test --release --locked` 运行适用于当前平台的测试，包括曲线插值、切页和小窗口降级。使用以下命令测试 2560 × 1440 的离屏绘图耗时，结果不含显卡写屏。
 
@@ -186,7 +201,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## 发布版本
 
-[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修订号` 形式的 Git 标签时运行，例如 `v0.3.5`。以下发布命令需要 jq。发布前更新 Cargo.toml、Cargo.lock 和版本说明，提交并推送代码，再在该提交上创建匹配的标签。
+[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修订号` 形式的 Git 标签时运行，例如 `v0.4.0`。以下发布命令需要 jq。发布前更新 Cargo.toml、Cargo.lock 和版本说明，提交并推送代码，再在该提交上创建匹配的标签。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

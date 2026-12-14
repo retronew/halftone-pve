@@ -140,7 +140,7 @@ fn redirected_dashboard_has_four_pages_and_a_wrapping_countdown() {
         ("inventory", "GUESTS", "overview"),
     ] {
         let page = stdout(demo().args([
-            "--view", view, "--rotate", "12", "--width", "152", "--height", "42",
+            "--no-gpu", "--view", view, "--rotate", "12", "--width", "152", "--height", "42",
         ]));
         assert!(page.is_ascii() && !page.contains('\x1b'));
         assert_eq!(page.lines().count(), 42);
@@ -283,5 +283,62 @@ fn pixel_output_contains_distinct_charts_at_minimum_resolution() {
             .filter(|(a, b)| a != b)
             .count();
         assert!(changed > 640 * 400 / 20, "inventory looks like {other}");
+    }
+}
+
+#[test]
+fn gpu_snapshots_and_player_use_the_fifth_view_only_with_a_local_source() {
+    let mut cmd = demo();
+    cmd.args([
+        "--view", "gpu", "--width", "152", "--height", "42", "--rotate", "15",
+    ]);
+    let page = stdout(&mut cmd);
+    for key in [
+        "1-5 gpu",
+        "GPU 1/2",
+        "VRAM",
+        "POWER",
+        "TEMP",
+        "r auto 00:15 > overview",
+    ] {
+        assert!(page.contains(key), "{key}");
+    }
+    let tmp = Scratch::new();
+    let path = tmp.0.join("sample.loops");
+    pack(&path);
+    let player = stdout(cmd.arg("--loops").arg(path));
+    assert!(player.contains("1-5 gpu") && player.contains("LOOP  01 / 02"));
+    assert!(
+        !demo()
+            .args(["--no-gpu", "--view", "gpu"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        !Command::new(EXE)
+            .args([
+                "--url",
+                "https://example.invalid",
+                "--node",
+                "demo",
+                "--view",
+                "gpu"
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn gpu_info_is_read_only_and_independent_of_pve_access() {
+    let r = Command::new(EXE).arg("--gpu-info").output().unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(r.status.success() && !r.stdout.is_empty());
+    } else {
+        assert!(String::from_utf8_lossy(&r.stderr).contains("Linux host"));
     }
 }

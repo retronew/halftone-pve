@@ -90,13 +90,16 @@ impl Preferences {
         }
         self.fps = args.fps.unwrap_or(self.fps);
         v.player = args.loops.is_some();
+        if v.player && args.view.as_deref() == Some("gpu") {
+            v.panel = ui::GPU;
+        }
     }
 
     // Automatic rotation must never change the user's chosen starting page.
     pub fn remember(&mut self, current: &ui::View, key: char) {
         let screen = self.view.screen;
         self.view = current.clone();
-        if current.player || !matches!(key, '1'..='4' | '<' | '>') {
+        if current.player || !matches!(key, '1'..='5' | '<' | '>') {
             self.view.screen = screen;
         }
     }

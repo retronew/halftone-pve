@@ -15,6 +15,7 @@ pub fn run(args: &Args, interval: Duration) -> Result<()> {
     let fps = args.fps.unwrap_or(25);
     let mut player = args.loops.as_deref().map(loops::Player::open).transpose()?;
     let mut model = Model::demo(interval);
+    view.sync_gpus(&model, args.no_gpu);
     let mut stage = motion::Stage::new(interval);
     let mut wipe = motion::Wipe::default();
     let mut clock = rotation::Rotation::new(prefs.seconds);

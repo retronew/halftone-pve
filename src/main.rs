@@ -5,6 +5,8 @@ mod data;
 mod fb;
 mod glyph;
 #[cfg(target_os = "linux")]
+mod gpu;
+#[cfg(target_os = "linux")]
 mod local;
 mod loops;
 mod motion;
@@ -68,6 +70,15 @@ struct Args {
     /// Local block device without /dev/, repeat to aggregate
     #[arg(long,conflicts_with_all=["demo","url"])]
     disk: Vec<String>,
+    /// Disable GPU detection and keep the four original pages
+    #[arg(long)]
+    no_gpu: bool,
+    /// Optional local JSON metrics file for devices assigned to VMs
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["no_gpu", "url", "demo"])]
+    gpu_feed: Option<PathBuf>,
+    /// List local GPU models, drivers and available readings without opening the dashboard
+    #[arg(long, conflicts_with_all = ["demo", "url", "no_gpu", "probe", "png", "loops", "font_license"])]
+    gpu_info: bool,
     /// Seconds, default 1 locally and 10 remotely
     #[arg(long)]
     interval: Option<f64>,
@@ -204,6 +215,13 @@ fn once(a: &Args, mut input: Input, mut m: Model, view: &ui::View) -> Result<()>
         }
         m.push(input.sample()?);
     }
+    let mut view = view.clone();
+    view.sync_gpus(&m, a.no_gpu);
+    ensure!(
+        a.view.as_deref() != Some("gpu") || view.gpu,
+        "No supported PCI GPU detected"
+    );
+    let view = &view;
     let player = a.loops.as_deref().map(loops::Player::open).transpose()?;
     let snapshot = |w, h, kind| {
         ui::build(w, h, &m, view, kind)
@@ -363,6 +381,7 @@ fn interactive(
             store.save(&prefs);
             save_after = None;
         }
+        view.sync_gpus(frozen.as_ref().unwrap_or(&m), a.no_gpu);
         let running =
             view.rotate && !view.paused && !view.help && m.error.is_empty() && m.current.is_some();
         // Only one timer runs. Entering the player parks the full dashboard in place.
@@ -517,6 +536,9 @@ fn interactive(
                     KeyCode::Down => '↓',
                     _ => continue,
                 };
+                if c == '5' && !view.gpu {
+                    continue;
+                }
                 let old = view.clone();
                 view.missing = false;
                 if c == 'e' {
@@ -549,7 +571,7 @@ fn interactive(
                 }
                 if matches!(
                     c,
-                    't' | 'T' | 'd' | 'a' | 'x' | 'r' | 's' | 'c' | '1'..='4' | '<' | '>'
+                    't' | 'T' | 'd' | 'a' | 'x' | 'r' | 's' | 'c' | '1'..='5' | '<' | '>'
                 ) {
                     prefs.remember(&view, c);
                     save_after = Some(Instant::now() + Duration::from_millis(500));
@@ -584,6 +606,19 @@ fn interactive(
 
 fn run() -> Result<()> {
     let args = Args::parse();
+    if args.gpu_info {
+        #[cfg(target_os = "linux")]
+        {
+            gpu::report(args.gpu_feed);
+            return Ok(());
+        }
+        #[cfg(not(target_os = "linux"))]
+        bail!("GPU detection requires the Linux host");
+    }
+    ensure!(
+        args.view.as_deref() != Some("gpu") || (!args.no_gpu && args.url.is_none()),
+        "GPU view requires local GPU detection or --demo"
+    );
     if args.font_license {
         print!("{}", include_str!("../assets/OFL.txt"));
         return Ok(());

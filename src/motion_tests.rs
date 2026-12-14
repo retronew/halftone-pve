@@ -3,6 +3,18 @@ use crate::ui::{Art, View};
 use std::time::{Duration, Instant};
 
 #[test]
+fn percentage_readouts_have_distinct_glyphs_and_blank_padding() {
+    let mut masks = std::collections::HashSet::new();
+    for ch in "0123456789.%".chars() {
+        let rows = glyph::digit(ch);
+        assert!(rows.iter().all(|r| *r < 8));
+        assert_ne!(rows, [0; 6]);
+        assert!(masks.insert(rows), "duplicate glyph for {ch}");
+    }
+    assert_eq!(glyph::digit(' '), [0; 6]);
+}
+
+#[test]
 fn moves_between_samples() {
     let dt = Duration::from_secs(1);
     let mut model = Model::demo(dt);
@@ -151,8 +163,8 @@ fn panels_fit_and_fallback() {
             {
                 for glyph in ["ascii", "block", "braille"] {
                     let view = View {
-                        screen: i % ui::VIEWS.len(),
-                        help: i == ui::VIEWS.len(),
+                        screen: i % ui::GPU,
+                        help: i == ui::GPU,
                         motion: 2,
                         ..View::default()
                     };
@@ -221,11 +233,12 @@ fn replay() {
         motion: 2,
         theme: 3,
         rotate: true,
+        gpu: true,
         ..View::default()
     };
     const FPS: usize = 30;
     const FRAMES: usize = FPS * 5;
-    for i in 0..4 * FRAMES {
+    for i in 0..ui::VIEWS.len() * FRAMES {
         let elapsed = Duration::from_secs_f64(i as f64 / FPS as f64);
         let now = start + elapsed;
         let mark = Instant::now();
@@ -237,7 +250,7 @@ fn replay() {
             let switch = i % FRAMES == 0;
             if switch {
                 view.screen = i / FRAMES;
-                view.theme = [3, 8, 9, 1][i / FRAMES];
+                view.theme = [3, 8, 9, 1, 2][i / FRAMES];
                 if i > 0 {
                     wipe.begin(&canvas.rgb, now)
                 }
@@ -500,7 +513,7 @@ fn player_panels_rotate_without_changing_dashboard_or_clip_slot() {
             assert!(text.contains(label), "{w}x{h} {label}");
             assert!(text.contains("r auto 00:12"));
             if w >= 112 {
-                assert!(text.contains(&format!("> {}", ui::VIEWS[(i + 1) % ui::VIEWS.len()])));
+                assert!(text.contains(&format!("> {}", ui::VIEWS[(i + 1) % ui::GPU])));
             }
             assert!(v.player && v.screen == 2 && v.page == 3 && v.panel == i);
             v.advance();

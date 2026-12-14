@@ -23,3 +23,18 @@ jobs:
           persist-credentials: false
       - name: Run unit, CLI and offscreen replay tests
         run: cargo test --release --locked --all-targets -- --include-ignored
+
+  coverage:
+    name: Linux production line coverage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Measure default tests with the release toolchain
+        run: |
+          set -eo pipefail
+          docker run --rm -v "$PWD:/src:ro" -w /src \
+            rust:1.94-alpine@sha256:77237dd363a0b127bb5ef532c2d64c0deb380b738e43a9c4bdac73398d6d0a08 \
+            sh -ec 'rustup component add llvm-tools-preview && sh scripts/coverage.sh' | tee -a "$GITHUB_STEP_SUMMARY"

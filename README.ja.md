@@ -6,7 +6,7 @@ HALFTONE は Rust 製の読み取り専用ダッシュボードです。Proxmox 
 
 ![サンプルデータによる4画面の自動切り替えとカウントダウン](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/motion.gif)
 
-[概要](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [CPU ヒートマップ](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [転送速度](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [ゲストとストレージ](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/inventory.png) · [カウントダウン](#自動切り替えとカウントダウン) · [キー操作](#キー操作) · [リモート接続](#windows-とリモート接続)
+[概要](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [CPU ヒートマップ](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [転送速度](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [ゲストとストレージ](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/inventory.png) · [GPU](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/gpu.png) · [カウントダウン](#自動切り替えとカウントダウン) · [キー操作](#キー操作) · [リモート接続](#windows-とリモート接続)
 
 プレビューにはデモ用のデータを使っています。GIF はウェブ用にフレームレートを下げています。
 
@@ -32,7 +32,7 @@ cargo build --release --locked
 cargo run --release --locked -- --demo --theme neon --motion glow --rotate 20
 ~~~
 
-**1 / 2 / 3 / 4** で画面、**a** でアニメーション、**t** で配色を切り替えます。**?** でヘルプを開き、**q** で終了します。Linux ホストの実測値は `./target/release/halftone` で表示できます。
+**1 / 2 / 3 / 4 / 5** で画面、**a** でアニメーション、**t** で配色を切り替えます。**?** でヘルプを開き、**q** で終了します。Linux ホストの実測値は `./target/release/halftone` で表示できます。
 
 ## ホストに直結したモニターで使う
 
@@ -99,8 +99,21 @@ chmod +x ./halftone
 | 2 · compute | 論理 CPU ごとに 1 行のヒートマップを表示します。左が過去、右が現在です。**n** で続きを表示します。1 分間の平均負荷、I/O 待ち時間、温度の推移も確認できます。温度が取れないときはメモリを、リモート接続時はホストの使用率を表示します。 |
 | 3 · flow | 受信と読み取りを上側、送信と書き込みを下側に同じ目盛りで表示します。PEAK と MEAN は有効な測定値の最大値と平均値です。表示領域に余裕があり、有効な測定値が 2 件以上あると、95 パーセンタイルと速度帯別の相対度数も表示します。 |
 | 4 · inventory | 仮想マシンとコンテナの状態、CPU とメモリの使用量、ストレージプールの使用量、CPU とディスク I/O の推移を表示します。`n` で一覧をめくります。 |
+| 5 · gpu | GPU 負荷、VRAM、消費電力、温度を表示します。`n` で GPU を切り替えます。 |
 
 実測時の履歴は空の状態から始まり、最大 121 件を保持します。欠測値は空欄または `--` です。デモでは最初から履歴が入っています。
+
+### ローカル GPU とパススルー
+
+Linux ホストで `./halftone --gpu-info` を実行すると、機種名、PCI アドレス、ドライバーと取得可能な値が表示されます。対応するカードを検出すると、ダッシュボードと再生中の左パネルに **5** 番目の画面が加わります。`--no-gpu` やリモートの `--url` を使う場合、または対応カードがない場合は従来の 4 画面のままです。`./halftone --demo --view gpu` でデモを試せます。
+
+機種名は `lspci` から取得します。ホストが管理する NVIDIA カードには [nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/) を、[AMD](https://docs.kernel.org/gpu/amdgpu/thermal.html) と [Intel](https://docs.kernel.org/gpu/xe/xe_gt_freq.html) には sysfs と hwmon を使います。Intel ではクロックなど一部の値しか取得できない場合があります。AMD APU の消費電力には CPU が含まれることがあります。欠測値は `--` で示します。
+
+`vfio-pci` に割り当てたカードは `PASSTHROUGH` と表示します。HALFTONE はゲストに接続せず、ドライバーも変更しません。`--gpu-feed /run/halftone/gpu.json` でホスト上のファイルからパススルー用の値を補えます。外部の収集処理で **ホスト側** の PCI アドレスを指定し、ファイルを定期的にアトミックに置き換えてください。更新から 10 秒以内、64 KiB 以下の通常ファイルのみ読み込みます。シンボリックリンクは無視します。各指標は省略可能です。メモリの使用量と総量は一緒に指定してください。
+
+```json
+[{"pci":"0000:03:00.0","util_pct":42,"used_mib":1024,"total_mib":98304,"temp_c":54,"watts":176,"limit_w":600,"core_mhz":1700,"mem_mhz":14000,"fan_pct":34,"fan_rpm":1050,"enc_pct":0,"dec_pct":6}]
+```
 
 ## データの取得元
 
@@ -133,7 +146,7 @@ Windows Terminal で展開先、またはビルドした `target\release` に移
 | キー | 機能 |
 | --- | --- |
 | q / Esc / Ctrl+C | 終了。ヘルプ表示中の Esc は元の画面に戻る |
-| 1 / 2 / 3 / 4、Tab / Shift+Tab、左右の矢印 | 画面を選ぶ、次または前の画面に移る |
+| 1 / 2 / 3 / 4 / 5、Tab / Shift+Tab、左右の矢印 | 画面を選ぶ、次または前の画面に移る |
 | ↑ / ↓（再生中） | 左パネルを切り替える。左右の矢印でクリップを切り替える |
 | a | off → smooth → glow → prism の順に切り替える |
 | x | prism に切り替える。もう一度押すと直前の表示効果に戻る |
@@ -143,7 +156,7 @@ Windows Terminal で展開先、またはビルドした `target\release` に移
 | e | プレーヤーを開く、閉じる。左右の矢印でクリップを切り替える |
 | d | 点字・ピクセルモードでグラデーション、ドット、斜線を切り替える |
 | c | ローカルのゲスト一覧と CPU スレッド表示を切り替える |
-| n | ゲスト、ストレージまたは CPU スレッドの次のページ |
+| n | ゲスト、ストレージまたは CPU スレッドの次のページ。GPU 画面ではカードを切り替える |
 | s | ゲストを CPU またはメモリ使用量で並べ替える |
 | スペース | 測定を続けながら表示を一時停止、再開する |
 
@@ -155,7 +168,7 @@ Windows Terminal で展開先、またはビルドした `target\release` に移
 cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 clip2.mp4
 ~~~
 
-実行ファイルと同じ場所に `.loops` ファイルを 1 個置きます。**e** で開き、左右の矢印でクリップを切り替え、スペースで一時停止、**e** または **Esc** で戻ります。`./halftone --loops my-pack.loops` で直接指定することもできます。画面にファイル名が表示されます。再生中に **r** を押すと、設定した間隔で左側だけが切り替わります。**↑ / ↓** で左パネルを順に切り替えます。**1～4** で概要、CPU ヒートマップ、ネットワークとディスク、ゲストとストレージを選べます。元の画面と残り時間は保持されます。切り替えても動画は止まりません。スペースで両方を一時停止できます。
+実行ファイルと同じ場所に `.loops` ファイルを 1 個置きます。**e** で開き、左右の矢印でクリップを切り替え、スペースで一時停止、**e** または **Esc** で戻ります。`./halftone --loops my-pack.loops` で直接指定することもできます。画面にファイル名が表示されます。再生中に **r** を押すと、設定した間隔で左側だけが切り替わります。**↑ / ↓** で左パネルを順に切り替えます。**1～4** で概要、CPU ヒートマップ、ネットワークとディスク、ゲストとストレージを選べます。**5** で GPU を表示します。元の画面と残り時間は保持されます。切り替えても動画は止まりません。スペースで両方を一時停止できます。
 
 `--motion prism` ではグラフと動画の色が高速で流れます。文字と警告の色は変わりません。端末では段階的なグラデーションで転送量を抑えます。SSH では `--fps 12` から試してください。
 
@@ -164,6 +177,8 @@ cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 cli
 変換対象は各動画の先頭 10 秒です。最大 24 本、連続する重複フレームをまとめて合計 240 フレームまで対応します。白背景の短い無音ループに適しています。再生に FFmpeg は不要です。配布物にユーザーの動画や素材は含まれません。
 
 ## テストとオフラインプレビュー
+
+Linux では `llvm-tools-preview` を導入し、`sh scripts/coverage.sh` を実行します。CI は標準テストで本番コードの行カバレッジを測定し、前版の 3,661 / 3,845 を下回ると失敗します。
 
 `cargo test --release --locked` でグラフの補間、画面切り替え、小さな画面での表示をテストします。次のコマンドは画面への書き込みを除く 2560 × 1440 の描画時間を測定します。
 
@@ -183,7 +198,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## リリース
 
-[リリースワークフロー](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml)は `v0.3.5` のようなバージョンタグをプッシュすると実行されます。`Cargo.toml`、`Cargo.lock`、リリースノートを更新してコミットとプッシュを済ませ、`jq` を用意して対象コミットにタグを付けます。
+[リリースワークフロー](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml)は `v0.4.0` のようなバージョンタグをプッシュすると実行されます。`Cargo.toml`、`Cargo.lock`、リリースノートを更新してコミットとプッシュを済ませ、`jq` を用意して対象コミットにタグを付けます。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

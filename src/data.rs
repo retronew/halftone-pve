@@ -55,8 +55,38 @@ pub struct Inventory {
     pub warning: String,
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct GpuMetrics {
+    pub load: Option<f64>, // percent
+    pub memory: Pair,      // used, total bytes
+    pub temp: Option<f64>,
+    pub watts: Option<f64>,
+    pub limit: Option<f64>,
+    pub core_mhz: Option<f64>,
+    pub memory_mhz: Option<f64>,
+    pub fan_pct: Option<f64>,
+    pub fan_rpm: Option<f64>,
+    pub encode: Option<f64>,
+    pub decode: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Gpu {
+    pub pci: String,
+    pub name: String,
+    pub driver: String,
+    pub guest: bool,
+    pub metrics: GpuMetrics,
+}
+impl Gpu {
+    pub fn passthrough(&self) -> bool {
+        self.driver == "vfio-pci"
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Sample {
+    pub gpus: Vec<Gpu>,
     pub node: String,
     pub source: &'static str,
     pub at: Instant,
@@ -80,6 +110,7 @@ pub struct Sample {
 impl Sample {
     pub fn new(node: &str, source: &'static str) -> Self {
         Self {
+            gpus: vec![],
             node: node.to_owned(),
             source,
             at: Instant::now(),
@@ -187,6 +218,7 @@ pub fn parse_inventory(rows: &Value, node: &str) -> Result<Inventory> {
 // A history point deliberately omits guest lists and names on large clusters.
 #[derive(Clone, Debug)]
 pub struct Point {
+    pub gpus: Vec<(String, GpuMetrics)>,
     pub at: Instant,
     pub cpu: Pair,
     pub temp: Option<f64>,
@@ -211,6 +243,7 @@ impl Model {
             self.points.pop_front();
         }
         self.points.push_back(Point {
+            gpus: s.gpus.iter().map(|g| (g.pci.clone(), g.metrics)).collect(),
             at: s.at,
             cpu: s.split(),
             temp: s.temp,
@@ -276,6 +309,42 @@ pub fn demo(t: usize) -> Sample {
     s.load = vec![6.25 + (x / 8.).sin(), 5.78, 4.12];
     s.threads = 32;
     s.temp = Some(52. + 4. * (0.17 * t).cos());
+    let load = (user * 130. + 14. + 10. * (t * 0.23).sin()).clamp(0., 100.);
+    s.gpus = vec![
+        Gpu {
+            pci: "0000:03:00.0".into(),
+            name: "NVIDIA RTX PRO 6000 Blackwell".into(),
+            driver: "nvidia".into(),
+            metrics: GpuMetrics {
+                load: Some(load),
+                memory: Some(((46. + 11. * (t / 19.).sin()) * G, 96. * G)),
+                temp: Some(48. + 0.3 * load),
+                watts: Some(68. + 4.6 * load),
+                limit: Some(600.),
+                core_mhz: Some(1500. + load * 12.),
+                memory_mhz: Some(14000.),
+                fan_pct: Some(23. + 0.42 * load),
+                encode: Some(load * 0.76),
+                decode: Some(12.),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        Gpu {
+            pci: "0000:07:00.0".into(),
+            name: "AMD Radeon Graphics".into(),
+            driver: "amdgpu".into(),
+            metrics: GpuMetrics {
+                load: Some(10. + load * 0.15),
+                memory: Some((690. * M, 2. * G)),
+                temp: Some(46.),
+                core_mhz: Some(600.),
+                watts: Some(16.),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ];
     s.uptime = 23 * 86400 + 6 * 3600 + t as u64;
     s.ram = Some(((77.4 + 2.6 * (t / 17.).sin()) * G, 128. * G));
     s.swap = Some((768. * M, 16. * G));

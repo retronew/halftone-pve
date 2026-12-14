@@ -97,6 +97,7 @@ impl Scene {
             ..v.clone()
         };
         match v.panel {
+            GPU if !s.gpus.is_empty() => self.graphics(slot(0, h), m, s, v.panel_page, c),
             1 if left >= 66 => self.compute(slot(0, h), m, s, &detail, c),
             1 => {
                 self.history(slot(0, h - 3), m, s, &detail, c);
@@ -244,7 +245,16 @@ impl Scene {
         let dy = if h >= 33 { 2 } else { 1 };
         for (i, (key, label)) in [
             if v.player {
-                ("Up/Dn", "Left panel (or 1-4)")
+                (
+                    "Up/Dn",
+                    if v.gpu {
+                        "Left panel (or 1-5)"
+                    } else {
+                        "Left panel (or 1-4)"
+                    },
+                )
+            } else if v.gpu {
+                (v.keys(), "Home CPU Flow Guests GPU")
             } else {
                 ("1-4", "Overview CPU Flow Inventory")
             },
@@ -265,7 +275,14 @@ impl Scene {
             ("t T", "Next / previous palette"),
             ("d", "Dither pattern"),
             ("space", "Pause / resume"),
-            ("n", "Next list page"),
+            (
+                "n",
+                if v.gpu {
+                    "List page / next GPU"
+                } else {
+                    "Next list page"
+                },
+            ),
             ("s", "Sort by CPU / RAM"),
             ("c", "Guests / CPU threads"),
             ("? h", "Close this guide"),

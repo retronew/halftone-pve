@@ -6,7 +6,7 @@ HALFTONE is a read-only Rust dashboard for a monitor connected to a Proxmox VE h
 
 ![Four views rotating with a countdown and simulated data](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/motion.gif)
 
-[Overview](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [CPU heatmap](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [Traffic](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [Guests and storage](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/inventory.png) · [Countdown](#rotation-countdown) · [Keys](#keyboard-shortcuts) · [Remote access](#windows-and-remote-access)
+[Overview](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/1080p.png) · [CPU heatmap](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/compute.png) · [Traffic](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/flow.png) · [Guests and storage](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/inventory.png) · [GPU](https://raw.githubusercontent.com/retronew/halftone-pve/main/preview/gpu.png) · [Countdown](#rotation-countdown) · [Keys](#keyboard-shortcuts) · [Remote access](#windows-and-remote-access)
 
 The previews use synthetic data. The GIF plays at a reduced frame rate.
 
@@ -32,7 +32,7 @@ cargo build --release --locked
 cargo run --release --locked -- --demo --theme neon --motion glow --rotate 20
 ~~~
 
-Press **1 / 2 / 3 / 4** to select a view, **a** for motion, **t** for colors, **?** for help and **q** to quit. On Linux, run `./target/release/halftone` for local metrics.
+Press **1 / 2 / 3 / 4 / 5** to select a view, **a** for motion, **t** for colors, **?** for help and **q** to quit. On Linux, run `./target/release/halftone` for local metrics.
 
 ## A monitor connected to the host
 
@@ -99,8 +99,21 @@ Interactive sessions remember the palette, dither mode, motion, frame rate, manu
 | 2 · compute | One row per logical CPU, oldest samples on the left and current values on the right. Press **n** for more threads. Charts show one-minute load, I/O wait and temperature, with memory as a fallback. The remote API uses a host utilization heatmap. |
 | 3 · flow | Receive and read above the center line, transmit and write below it, on a shared scale. PEAK and MEAN use valid readings. With space and at least two samples, P95 and a histogram show the 95th percentile and relative counts by rate band. |
 | 4 · inventory | VM and container status, CPU and memory usage, storage pool capacity, CPU history and disk I/O. Press `n` to page through the lists. |
+| 5 · gpu | GPU load, VRAM, power and temperature. Press `n` to switch cards. |
 
 Live history starts empty and holds up to 121 samples. Missing readings appear blank or as `--`. Demo history is prefilled.
+
+### Local GPUs and passthrough
+
+On the Linux host, run `./halftone --gpu-info` to list models, PCI addresses, drivers and available readings. A supported card adds view **5** to both the dashboard and the left panel during playback. With `--no-gpu`, remote `--url` or no supported GPU, the four original views remain. Try `./halftone --demo --view gpu` for synthetic data.
+
+`lspci` supplies model names. Host-managed NVIDIA cards use [nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/). [AMD](https://docs.kernel.org/gpu/amdgpu/thermal.html) and [Intel](https://docs.kernel.org/gpu/xe/xe_gt_freq.html) use sysfs and hwmon. Intel may expose only a subset such as clock speed. AMD APU power can include the CPU. Missing values appear as `--`.
+
+Cards bound to `vfio-pci` show `PASSTHROUGH`. HALFTONE leaves drivers untouched and never connects to guests. To supply readings for these cards, pass `--gpu-feed /run/halftone/gpu.json`. Have an external collector atomically replace this regular file on the host, keyed by **host** PCI address. The reader skips symlinks, files over 64 KiB and snapshots older than 10 seconds by modification time. Metrics are optional. Supply both memory values together.
+
+```json
+[{"pci":"0000:03:00.0","util_pct":42,"used_mib":1024,"total_mib":98304,"temp_c":54,"watts":176,"limit_w":600,"core_mhz":1700,"mem_mhz":14000,"fan_pct":34,"fan_rpm":1050,"enc_pct":0,"dec_pct":6}]
+```
 
 ## Data sources
 
@@ -133,7 +146,7 @@ In Windows Terminal, open the extracted directory or `target\release` for a loca
 | Key | Action |
 | --- | --- |
 | q / Esc / Ctrl+C | Quit. Esc closes help when open. |
-| 1 / 2 / 3 / 4, Tab / Shift+Tab, left / right | Select a view or move between views |
+| 1 / 2 / 3 / 4 / 5, Tab / Shift+Tab, left / right | Select a view or move between views |
 | ↑ / ↓ during playback | Cycle left panels. Left and right still change clips. |
 | a | Cycle off → smooth → glow → prism |
 | x | Toggle prism or return to the previous motion mode |
@@ -143,7 +156,7 @@ In Windows Terminal, open the extracted directory or `target\release` for a loca
 | e | Toggle the local player and use left or right to switch clips |
 | d | Cycle gradient, dots and hatch in Braille or pixel mode |
 | c | Toggle guests and CPU threads locally |
-| n | Page through guest and storage lists or CPU threads |
+| n | Page through guest and storage lists or CPU threads or switch cards on the GPU page |
 | s | Sort guests by CPU or memory |
 | Space | Freeze or resume the display while sampling continues |
 
@@ -155,7 +168,7 @@ Use clips you have permission to use. Install FFmpeg or set `FFMPEG` to its exec
 cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 clip2.mp4
 ~~~
 
-Place a single `.loops` file beside the executable. Press **e** to open it, left or right to switch clips, **Space** to pause and **e** or **Esc** to return. Alternatively, start with `./halftone --loops my-pack.loops`. The filename appears on screen. Press **r** during playback to rotate the left panel at the configured interval. Use **↑ / ↓** to cycle through the panels. **1–4** select overview, CPU heatmap, network and disk, or guests and storage. The main dashboard retains its page and remaining time. Panel changes leave playback uninterrupted. Space pauses both sides.
+Place a single `.loops` file beside the executable. Press **e** to open it, left or right to switch clips, **Space** to pause and **e** or **Esc** to return. Alternatively, start with `./halftone --loops my-pack.loops`. The filename appears on screen. Press **r** during playback to rotate the left panel at the configured interval. Use **↑ / ↓** to cycle through the panels. **1–4** select overview, CPU heatmap, network and disk, or guests and storage. Press **5** for GPU readings. The main dashboard retains its page and remaining time. Panel changes leave playback uninterrupted. Space pauses both sides.
 
 `--motion prism` sweeps colors across charts and clips while labels and warnings keep their colors. Terminals use stepped gradients to limit traffic. Try `--fps 12` over SSH.
 
@@ -164,6 +177,8 @@ Run `./halftone --demo --benchmark --motion prism --rotate 5` for an offline ren
 The packer takes up to ten seconds from each of 1–24 clips, with up to 240 frames after merging consecutive duplicates. Short, silent loops on white backgrounds work best. Playback needs no FFmpeg. Releases include the player without any user media.
 
 ## Testing and offline previews
+
+On Linux with `llvm-tools-preview` installed, run `sh scripts/coverage.sh`. CI measures production line coverage with the default tests and fails below the previous baseline of 3,661 / 3,845.
 
 `cargo test --release --locked` covers chart interpolation, rotation and small layouts. The following command measures 2560 × 1440 software rendering without display writes.
 
@@ -183,7 +198,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## Releasing
 
-The [release workflow](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) runs on version tags such as `v0.3.5`. Update `Cargo.toml`, `Cargo.lock` and the release notes, then commit and push. Tag the matching commit using these commands with `jq` installed.
+The [release workflow](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) runs on version tags such as `v0.4.0`. Update `Cargo.toml`, `Cargo.lock` and the release notes, then commit and push. Tag the matching commit using these commands with `jq` installed.
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')
