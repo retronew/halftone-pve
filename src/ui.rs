@@ -53,7 +53,7 @@ pub fn mix(a: u32, b: u32, t: f64) -> u32 {
 }
 #[derive(Default, Clone, PartialEq)]
 pub struct View {
-    pub gpu: bool,
+    pub gpu_count: usize,
     pub vfio: bool,
     pub hide_guest_gpu: bool,
     pub screen: usize,
@@ -75,23 +75,39 @@ pub struct View {
 impl View {
     pub fn sync_gpus(&mut self, model: &Model, disabled: bool) {
         if let Some(s) = &model.current {
-            self.gpu = !disabled && !s.gpus.is_empty();
-            self.vfio = self.gpu && s.gpus.iter().any(Gpu::passthrough);
-            if !self.gpu {
+            self.gpu_count = if disabled { 0 } else { s.gpus.len() };
+            self.vfio = self.gpu_count > 0 && s.gpus.iter().any(Gpu::passthrough);
+            if self.gpu_count == 0 {
                 if self.screen == GPU {
                     self.screen = 0;
+                    self.page = 0;
                 }
                 if self.panel == GPU {
                     self.panel = 0;
+                    self.panel_page = 0;
                 }
             }
         }
     }
     fn count(&self) -> usize {
-        if self.gpu { VIEWS.len() } else { GPU }
+        if self.gpu_count > 0 { VIEWS.len() } else { GPU }
+    }
+    fn active(&self) -> (usize, usize) {
+        if self.player {
+            (self.panel, self.panel_page)
+        } else {
+            (self.screen, self.page)
+        }
+    }
+    fn active_mut(&mut self) -> (&mut usize, &mut usize) {
+        if self.player {
+            (&mut self.panel, &mut self.panel_page)
+        } else {
+            (&mut self.screen, &mut self.page)
+        }
     }
     pub fn can_toggle_guest(&self) -> bool {
-        self.vfio && !self.help && (if self.player { self.panel } else { self.screen }) == GPU
+        self.vfio && !self.help && self.active().0 == GPU
     }
     fn guest_action(&self) -> &'static str {
         if self.hide_guest_gpu {
@@ -101,10 +117,23 @@ impl View {
         }
     }
     fn keys(&self) -> &'static str {
-        if self.gpu { "1-5" } else { "1-4" }
+        if self.gpu_count > 0 { "1-5" } else { "1-4" }
+    }
+    // Only timed rotation visits each card. Arrows still navigate whole views.
+    fn next_stop(&self) -> (usize, usize) {
+        let (screen, page) = self.active();
+        if screen == GPU && self.gpu_count > 1 {
+            let next = page % self.gpu_count + 1;
+            if next < self.gpu_count {
+                return (GPU, next);
+            }
+        }
+        ((screen + 1) % self.count(), 0)
     }
     pub fn advance(&mut self) {
-        self.press(if self.player { '↓' } else { '>' });
+        let next = self.next_stop();
+        let (screen, page) = self.active_mut();
+        (*screen, *page) = next;
     }
     pub fn press(&mut self, c: char) {
         match c {
@@ -127,14 +156,10 @@ impl View {
             'g' if self.can_toggle_guest() => self.hide_guest_gpu = !self.hide_guest_gpu,
             'h' | '?' => self.help = !self.help,
             '↑' | '↓' if !self.player || self.help => {}
-            '5' if !self.gpu => {}
+            '5' if self.gpu_count == 0 => {}
             '1'..='5' | '>' | '<' | '↑' | '↓' => {
                 let count = self.count();
-                let (index, page) = if self.player {
-                    (&mut self.panel, &mut self.panel_page)
-                } else {
-                    (&mut self.screen, &mut self.page)
-                };
+                let (index, page) = self.active_mut();
                 *index = match c {
                     '>' | '↓' => (*index + 1) % count,
                     '<' | '↑' => (*index + count - 1) % count,
@@ -888,9 +913,12 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
     let end = if v.rotate {
         let held = v.help || v.paused || !m.error.is_empty();
         let next = if w >= 112 {
-            let current = if v.player { v.panel } else { v.screen };
-            let name = VIEWS[(current + 1) % v.count()];
-            format!(" > {name}")
+            let (screen, page) = v.next_stop();
+            if screen == GPU && v.gpu_count > 1 {
+                format!(" > gpu {}/{}", page + 1, v.gpu_count)
+            } else {
+                format!(" > {}", VIEWS[screen])
+            }
         } else {
             String::new()
         };

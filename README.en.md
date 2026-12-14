@@ -79,6 +79,8 @@ Press **r** to cycle every 30 seconds. Press it again to stop. Start with `--rot
 
 > `r auto 00:12 > compute` means the Compute view opens in 12 seconds. The footer shows minutes and seconds. At 112 columns or wider, it also names the next view.
 
+The dashboard and the left panel during playback show each GPU for a full interval, then return to Overview. `> gpu 2/2` means the second card is next. Switching cards with **n** restarts the countdown. Hiding guest readings with **g** keeps the card in rotation.
+
 - Pausing with **Space**, opening help or entering `STALE` puts the timer on `hold`. It resumes with the time left.
 - Switching to another view manually restarts the timer. Changing colors or motion preserves it.
 - The timer updates once per second, even with motion off or a longer sampling interval. It makes no extra PVE requests.
@@ -203,7 +205,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## Releasing
 
-The [release workflow](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) runs on version tags such as `v0.4.1`. Update `Cargo.toml`, `Cargo.lock` and the release notes, then commit and push. Tag the matching commit using these commands with `jq` installed.
+The [release workflow](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) runs on version tags such as `v0.4.2`. Update `Cargo.toml`, `Cargo.lock` and the release notes, then commit and push. Tag the matching commit using these commands with `jq` installed.
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

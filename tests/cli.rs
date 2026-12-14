@@ -300,7 +300,7 @@ fn gpu_snapshots_and_player_use_the_fifth_view_only_with_a_local_source() {
         "VRAM",
         "POWER",
         "TEMP",
-        "r auto 00:15 > overview",
+        "r auto 00:15 > gpu 2/2",
     ] {
         assert!(page.contains(key), "{key}");
     }
@@ -309,6 +309,7 @@ fn gpu_snapshots_and_player_use_the_fifth_view_only_with_a_local_source() {
     pack(&path);
     let player = stdout(cmd.arg("--loops").arg(path));
     assert!(player.contains("1-5 gpu") && player.contains("LOOP  01 / 02"));
+    assert!(player.contains("r auto 00:15 > gpu 2/2"));
     assert!(
         !demo()
             .args(["--no-gpu", "--view", "gpu"])

@@ -82,6 +82,8 @@ chmod +x ./halftone
 
 > `r auto 00:12 > compute` 表示還有 12 秒切到計算頁。底部狀態列按分、秒倒數計時，寬度達到 112 列時還會顯示下一頁名稱。
 
+主看板和動畫左側都會依序顯示每張顯示卡，每張停留一個完整間隔，最後一張結束後回到總覽。`> gpu 2/2` 表示接下來會顯示第 2 張卡。按 **n** 手動切換顯示卡會重新計時，按 **g** 隱藏虛擬機器讀數仍會保留這張卡。
+
 - 按空格暫停、開啟說明或資料標記為 `STALE` 時，底部狀態列顯示 `hold` 並保留剩餘時間，恢復後繼續。
 - 手動切到另一頁會重新計時。切換主題和動畫效果不打斷倒數計時。
 - 即使關閉動畫效果或取樣間隔超過一秒，倒數計時也會每秒更新，不額外請求 PVE。
@@ -206,7 +208,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## 發佈版本
 
-[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修訂號` 形式的 Git 標籤時執行，例如 `v0.4.1`。以下發布命令需要 jq。釋出前更新 Cargo.toml、Cargo.lock 和版本說明，提交併推送程式碼，再在該提交上建立匹配的標籤。
+[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修訂號` 形式的 Git 標籤時執行，例如 `v0.4.2`。以下發布命令需要 jq。釋出前更新 Cargo.toml、Cargo.lock 和版本說明，提交併推送程式碼，再在該提交上建立匹配的標籤。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

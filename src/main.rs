@@ -218,7 +218,7 @@ fn once(a: &Args, mut input: Input, mut m: Model, view: &ui::View) -> Result<()>
     let mut view = view.clone();
     view.sync_gpus(&m, a.no_gpu);
     ensure!(
-        a.view.as_deref() != Some("gpu") || view.gpu,
+        a.view.as_deref() != Some("gpu") || view.gpu_count > 0,
         "No supported PCI GPU detected"
     );
     let view = &view;
@@ -536,7 +536,7 @@ fn interactive(
                     KeyCode::Down => '↓',
                     _ => continue,
                 };
-                if c == '5' && !view.gpu || c == 'g' && !view.can_toggle_guest() {
+                if c == '5' && view.gpu_count == 0 || c == 'g' && !view.can_toggle_guest() {
                     continue;
                 }
                 let old = view.clone();
@@ -577,10 +577,18 @@ fn interactive(
                     save_after = Some(Instant::now() + Duration::from_millis(500));
                 }
                 if old != view {
-                    if old.screen != view.screen || old.rotate != view.rotate {
+                    if old.screen != view.screen
+                        || old.rotate != view.rotate
+                        || view.screen == ui::GPU && view.gpu_count > 1 && old.page != view.page
+                    {
                         rotation.reset();
                     }
-                    if old.panel != view.panel || old.rotate != view.rotate {
+                    if old.panel != view.panel
+                        || old.rotate != view.rotate
+                        || view.panel == ui::GPU
+                            && view.gpu_count > 1
+                            && old.panel_page != view.panel_page
+                    {
                         panels.reset();
                     }
                     transition = old.player != view.player

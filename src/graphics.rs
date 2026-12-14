@@ -415,15 +415,18 @@ mod tests {
         let mut m = Model::demo(Duration::from_secs(1));
         let mut v = View::default();
         v.sync_gpus(&m, false);
-        for i in [1, 2, 3, 4, 0] {
+        for stop in [(1, 0), (2, 0), (3, 0), (GPU, 0), (GPU, 1), (0, 0)] {
             v.advance();
-            assert_eq!(v.screen, i);
+            assert_eq!((v.screen, v.page), stop);
         }
         v.press('<');
         assert_eq!(v.screen, GPU);
         v.player = true;
         v.press('↑');
         assert_eq!(v.panel, GPU);
+        v.advance();
+        assert_eq!((v.panel, v.panel_page), (GPU, 1));
+        assert_eq!((v.screen, v.page), (GPU, 0));
         v.advance();
         assert_eq!((v.screen, v.panel), (GPU, 0));
         v.press('5');
@@ -443,6 +446,76 @@ mod tests {
         assert_eq!(v.screen, 0);
         assert!(text(build(152, 42, &m, &v, "ascii")).contains("1-4 overview"));
     }
+    #[test]
+    fn countdown_matches_each_card_then_overview_on_both_surfaces() {
+        let mut m = Model::demo(Duration::from_secs(1));
+        let cards = &mut m.current.as_mut().unwrap().gpus;
+        cards.push(Gpu {
+            pci: "third".into(),
+            ..Default::default()
+        });
+        let mut v = View {
+            rotate: true,
+            hide_guest_gpu: true,
+            ..View::default()
+        };
+        v.sync_gpus(&m, false);
+        for player in [false, true] {
+            v.player = player;
+            v.press('4');
+            v.press('n');
+            for (hint, title) in [
+                ("> gpu 1/3", "GPU 1/3"),
+                ("> gpu 2/3", "GPU 2/3"),
+                ("> gpu 3/3", "GPU 3/3"),
+                ("> overview", "1-5 overview"),
+            ] {
+                assert!(
+                    text(build(112, 42, &m, &v, "ascii")).contains(hint),
+                    "{hint}"
+                );
+                v.advance();
+                assert!(
+                    text(build(152, 42, &m, &v, "ascii")).contains(title),
+                    "{title}"
+                );
+            }
+            v.press('5');
+            for _ in 0..3 {
+                v.press('n');
+            }
+            assert!(text(build(152, 42, &m, &v, "ascii")).contains("> gpu 2/3"));
+            v.advance();
+            assert_eq!(v.active(), (GPU, 1));
+            v.press(if player { '↓' } else { '>' });
+            assert_eq!(v.active(), (0, 0));
+        }
+    }
+
+    #[test]
+    fn changing_card_count_keeps_rotation_in_range_and_no_gpu_skips_it() {
+        let mut m = Model::demo(Duration::from_secs(1));
+        let mut v = View {
+            rotate: true,
+            ..View::default()
+        };
+        v.sync_gpus(&m, false);
+        v.press('5');
+        v.advance();
+        m.current.as_mut().unwrap().gpus.truncate(1);
+        v.sync_gpus(&m, false);
+        let last = text(build(152, 42, &m, &v, "ascii"));
+        assert!(last.contains("GPU 1/1") && last.contains("> overview"));
+        v.advance();
+        assert_eq!(v.active(), (0, 0));
+        v.press('4');
+        assert!(text(build(152, 42, &m, &v, "ascii")).contains("> gpu"));
+        v.sync_gpus(&m, true);
+        assert!(text(build(152, 42, &m, &v, "ascii")).contains("> overview"));
+        v.advance();
+        assert_eq!(v.active(), (0, 0));
+    }
+
     #[test]
     fn guest_toggle_only_masks_passthrough_metrics_and_keeps_the_player_in_place() {
         let m = Model::demo(Duration::from_secs(1));
@@ -512,7 +585,7 @@ mod tests {
     fn vram_ring_and_load_curves_render_in_pixel_and_text_modes() {
         let mut m = Model::demo(Duration::from_secs(1));
         let mut v = View {
-            gpu: true,
+            gpu_count: 2,
             screen: GPU,
             ..View::default()
         };

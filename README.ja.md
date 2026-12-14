@@ -79,6 +79,8 @@ chmod +x ./halftone
 
 > `r auto 00:12 > compute` は、あと 12 秒で Compute 画面に移るという意味です。下部に残り時間を分と秒で表示し、横幅が 112 桁以上なら次の画面名も表示します。
 
+ダッシュボードとアニメーション再生中の左パネルでは、各 GPU を設定した秒数ずつ順番に表示し、最後のカードの後に概要画面へ戻ります。`> gpu 2/2` は次に 2 枚目を表示するという意味です。**n** でカードを切り替えるとカウントダウンがリセットされます。**g** でゲストの測定値を隠しても、そのカードは順番に表示されます。
+
 - **スペース**で一時停止したとき、ヘルプを開いたとき、データが `STALE` になったときは `hold` と表示します。復帰すると残り時間から再開します。
 - 手動で別の画面に移るとカウントを最初からやり直します。配色やアニメーションを変えても残り時間は維持されます。
 - アニメーションを切っていても、測定間隔が長くても、残り時間は毎秒更新されます。PVE への問い合わせは増えません。
@@ -203,7 +205,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## リリース
 
-[リリースワークフロー](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml)は `v0.4.1` のようなバージョンタグをプッシュすると実行されます。`Cargo.toml`、`Cargo.lock`、リリースノートを更新してコミットとプッシュを済ませ、`jq` を用意して対象コミットにタグを付けます。
+[リリースワークフロー](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml)は `v0.4.2` のようなバージョンタグをプッシュすると実行されます。`Cargo.toml`、`Cargo.lock`、リリースノートを更新してコミットとプッシュを済ませ、`jq` を用意して対象コミットにタグを付けます。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

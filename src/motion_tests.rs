@@ -233,7 +233,7 @@ fn replay() {
         motion: 2,
         theme: 3,
         rotate: true,
-        gpu: true,
+        gpu_count: 2,
         ..View::default()
     };
     const FPS: usize = 30;

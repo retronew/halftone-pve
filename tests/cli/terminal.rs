@@ -284,6 +284,38 @@ fn guest_toggle_survives_restart_and_is_shared_by_the_dashboard_and_player() {
 }
 
 #[test]
+fn auto_rotation_shows_both_cards_without_a_new_sample_or_clip_change() {
+    let dir = Scratch::new();
+    fs::copy(EXE, dir.0.join("halftone")).unwrap();
+    pack(&dir.0.join("sample.loops"));
+    let mut app = Session::launch(
+        &dir,
+        "xterm",
+        &[
+            "--interval",
+            "60",
+            "--color",
+            "plain",
+            "--rotate",
+            "5",
+            "--view",
+            "gpu",
+            "--motion",
+            "off",
+        ],
+    );
+    app.expect(b"", &["GPU 1/2", "> gpu 2/2"]);
+    app.expect(b"", &["GPU 2/2", "> overview"]);
+    app.expect(b"e", &["1-5 overview", "LOOP  01 / 02"]);
+    app.expect(b"5", &["GPU 1/2", "> gpu 2/2"]);
+    app.expect(b"", &["GPU 2/2", "> overview", "LOOP  01 / 02"]);
+    app.expect(b"n", &["GPU 1/2", "00:05", "> gpu 2/2"]);
+    app.expect(b"e", &["GPU 2/2", "> overview"]);
+    app.expect(b"n", &["GPU 1/2", "00:05", "> gpu 2/2"]);
+    app.quit();
+}
+
+#[test]
 fn gpu_selection_preserves_the_clip_and_restores_the_dashboard_page() {
     let dir = Scratch::new();
     fs::copy(EXE, dir.0.join("halftone")).unwrap();

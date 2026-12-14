@@ -248,13 +248,13 @@ impl Scene {
             if v.player {
                 (
                     "Up/Dn",
-                    if v.gpu {
+                    if v.gpu_count > 0 {
                         "Left panel (or 1-5)"
                     } else {
                         "Left panel (or 1-4)"
                     },
                 )
-            } else if v.gpu {
+            } else if v.gpu_count > 0 {
                 (v.keys(), "Home CPU Flow Guests GPU")
             } else {
                 ("1-4", "Overview CPU Flow Inventory")
@@ -278,7 +278,7 @@ impl Scene {
             ("space", "Pause / resume"),
             (
                 "n",
-                if v.gpu {
+                if v.gpu_count > 0 {
                     "List page / next GPU"
                 } else {
                     "Next list page"
