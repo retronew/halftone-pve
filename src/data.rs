@@ -314,7 +314,8 @@ pub fn demo(t: usize) -> Sample {
         Gpu {
             pci: "0000:03:00.0".into(),
             name: "NVIDIA RTX PRO 6000 Blackwell".into(),
-            driver: "nvidia".into(),
+            driver: "vfio-pci".into(),
+            guest: true,
             metrics: GpuMetrics {
                 load: Some(load),
                 memory: Some(((46. + 11. * (t / 19.).sin()) * G, 96. * G)),
@@ -328,7 +329,6 @@ pub fn demo(t: usize) -> Sample {
                 decode: Some(12.),
                 ..Default::default()
             },
-            ..Default::default()
         },
         Gpu {
             pci: "0000:07:00.0".into(),

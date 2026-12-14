@@ -260,6 +260,30 @@ fn live_rotation_advances_only_the_panel_and_saves_preferences_before_exit() {
 }
 
 #[test]
+fn guest_toggle_survives_restart_and_is_shared_by_the_dashboard_and_player() {
+    let dir = Scratch::new();
+    fs::copy(EXE, dir.0.join("halftone")).unwrap();
+    pack(&dir.0.join("sample.loops"));
+    let start = || Session::launch(&dir, "xterm", &["--interval", "60", "--color", "plain"]);
+    let mut app = start();
+    app.expect(b"", &["1-5 overview"]);
+    app.expect(b"g5", &["VFIO / GUEST", "g hide VM", "VRAM"]);
+    app.expect(b"g", &["VFIO / HIDDEN", "g show VM"]);
+    app.expect(b"e", &["1-5 overview", "LOOP  01 / 02"]);
+    app.expect(b"5", &["VFIO / HIDDEN", "g show VM", "LOOP  01 / 02"]);
+    app.expect(b"g", &["VFIO / GUEST", "g hide VM", "LOOP  01 / 02"]);
+    app.expect(b"g", &["VM readings hidden.", "LOOP  01 / 02"]);
+    app.quit();
+    let mut again = start();
+    again.expect(b"", &["1-5 gpu", "VFIO / HIDDEN", "g show VM"]);
+    again.expect(b"g", &["VFIO / GUEST", "VRAM"]);
+    again.quit();
+    let mut reset = start();
+    reset.expect(b"", &["1-5 gpu", "VFIO / GUEST", "g hide VM"]);
+    reset.quit();
+}
+
+#[test]
 fn gpu_selection_preserves_the_clip_and_restores_the_dashboard_page() {
     let dir = Scratch::new();
     fs::copy(EXE, dir.0.join("halftone")).unwrap();

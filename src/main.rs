@@ -73,7 +73,7 @@ struct Args {
     /// Disable GPU detection and keep the four original pages
     #[arg(long)]
     no_gpu: bool,
-    /// Optional local JSON metrics file for devices assigned to VMs
+    /// Override the local VM metrics file (default: /run/halftone/gpu.json)
     #[arg(long, value_name = "FILE", conflicts_with_all = ["no_gpu", "url", "demo"])]
     gpu_feed: Option<PathBuf>,
     /// List local GPU models, drivers and available readings without opening the dashboard
@@ -536,7 +536,7 @@ fn interactive(
                     KeyCode::Down => '↓',
                     _ => continue,
                 };
-                if c == '5' && !view.gpu {
+                if c == '5' && !view.gpu || c == 'g' && !view.can_toggle_guest() {
                     continue;
                 }
                 let old = view.clone();
@@ -571,7 +571,7 @@ fn interactive(
                 }
                 if matches!(
                     c,
-                    't' | 'T' | 'd' | 'a' | 'x' | 'r' | 's' | 'c' | '1'..='5' | '<' | '>'
+                    't' | 'T' | 'd' | 'a' | 'x' | 'r' | 's' | 'c' | 'g' | '1'..='5' | '<' | '>'
                 ) {
                     prefs.remember(&view, c);
                     save_after = Some(Instant::now() + Duration::from_millis(500));

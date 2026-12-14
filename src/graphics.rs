@@ -4,8 +4,10 @@ use super::*;
 fn reading(n: Option<f64>, unit: &str) -> String {
     n.map_or_else(|| "--".into(), |x| format!("{x:.0}{unit}"))
 }
-fn status(g: &Gpu) -> &str {
-    if g.guest {
+fn status(g: &Gpu, hidden: bool) -> &str {
+    if hidden && g.passthrough() {
+        "VFIO / HIDDEN"
+    } else if g.guest {
         "VFIO / GUEST"
     } else if g.passthrough() {
         "PASSTHROUGH"
@@ -41,19 +43,20 @@ impl Scene {
         }
     }
 
-    pub(super) fn graphics(&mut self, r: Area, m: &Model, s: &Sample, page: usize, c: &[u32; 6]) {
+    pub(super) fn graphics(&mut self, r: Area, m: &Model, s: &Sample, v: &View, c: &[u32; 6]) {
         let Area { x, y, w, h } = r;
         let count = s.gpus.len();
-        let index = page % count;
+        let index = v.page % count;
         let card = &s.gpus[index];
+        let state = status(card, v.hide_guest_gpu);
         let metrics = card.metrics;
         let end = r.end();
         let wide = w >= 68;
         let title = format!("GPU {}/{}", index + 1, count);
         let label = if wide {
-            format!("{}   {}", card.pci, status(card))
+            format!("{}   {state}", card.pci)
         } else {
-            status(card).to_owned()
+            state.to_owned()
         };
         self.put(x, y, &title, c[0]);
         self.put(
@@ -71,29 +74,35 @@ impl Scene {
         let mut top = y + 1;
         if count > 1 {
             let next = &s.gpus[(index + 1) % count];
+            let next_state = status(next, v.hide_guest_gpu);
             self.put(x, top, "n", FG);
             self.put(
                 x + 2,
                 top,
-                clip(&next.name, w.saturating_sub(status(next).len() + 3)),
+                clip(&next.name, w.saturating_sub(next_state.len() + 3)),
                 MUTED,
             );
             self.right(
                 end,
                 top,
-                status(next),
+                next_state,
                 if next.passthrough() { AMBER } else { MUTED },
             );
             top += 1;
         }
         self.rule(x, top, w);
         top += 1;
-        if card.passthrough() && !card.guest {
+        if card.passthrough() && (v.hide_guest_gpu || !card.guest) {
             self.put(x, top + 1, "VFIO / PASSTHROUGH", AMBER);
             self.put(x, top + 3, clip(&card.name, w), FG);
             self.tag(x, top + 4, "PCI", &card.pci, c[0]);
-            self.put(x, top + 6, "Metrics belong to the guest.", MUTED);
-            self.put(x, top + 7, "Waiting for --gpu-feed data.", MUTED);
+            if v.hide_guest_gpu {
+                self.put(x, top + 6, "VM readings hidden.", MUTED);
+                self.put(x, top + 7, "g  Show VM readings", c[0]);
+            } else {
+                self.put(x, top + 6, "Waiting for fresh VM readings.", MUTED);
+                self.put(x, top + 7, "Check collector or --gpu-feed.", MUTED);
+            }
             if count > 1 {
                 self.put(x, y + h - 1, "n  Switch GPU", c[1]);
             }
@@ -434,6 +443,71 @@ mod tests {
         assert_eq!(v.screen, 0);
         assert!(text(build(152, 42, &m, &v, "ascii")).contains("1-4 overview"));
     }
+    #[test]
+    fn guest_toggle_only_masks_passthrough_metrics_and_keeps_the_player_in_place() {
+        let m = Model::demo(Duration::from_secs(1));
+        let mut v = View::default();
+        v.sync_gpus(&m, false);
+        v.press('g');
+        assert!(!v.hide_guest_gpu);
+        v.press('5');
+        v.press('?');
+        v.press('g');
+        assert!(!v.hide_guest_gpu);
+        for (w, h) in [(72, 20), (100, 39), (152, 40), (152, 42)] {
+            let help = text(build(w, h, &m, &v, "ascii"));
+            assert!(help.contains("toggle VM readings"), "{w}x{h}");
+        }
+        v.press('?');
+        for (w, h) in [(72, 20), (96, 28), (152, 42)] {
+            for player in [false, true] {
+                v.player = player;
+                v.press('5');
+                let before = build(w, h, &m, &v, "pixel");
+                let slot = before.player_slot;
+                let visible = text(before);
+                assert!(visible.contains("VFIO / GUEST") && visible.contains("g hide VM"));
+                v.press('g');
+                let hidden = build(w, h, &m, &v, "pixel");
+                assert!(slot == hidden.player_slot);
+                assert!(
+                    !hidden
+                        .art
+                        .iter()
+                        .any(|a| matches!(a, Art::Plot(_) | Art::Ring(..) | Art::Number(..)))
+                );
+                let hidden = text(hidden);
+                assert!(hidden.contains("VFIO / HIDDEN") && hidden.contains("g show VM"));
+                assert!(hidden.contains("VM readings hidden.") && !hidden.contains("VRAM"));
+                v.press('n');
+                let host = text(build(w, h, &m, &v, "ascii"));
+                assert!(
+                    host.contains("AMD Radeon")
+                        && host.contains("VRAM")
+                        && host.contains("VFIO / HIDDEN")
+                );
+                v.press('n');
+                v.press('g');
+                assert_eq!(visible, text(build(w, h, &m, &v, "pixel")));
+            }
+        }
+    }
+
+    #[test]
+    fn native_only_cards_have_no_guest_toggle() {
+        let mut m = Model::demo(Duration::from_secs(1));
+        m.current.as_mut().unwrap().gpus.remove(0);
+        let mut v = View::default();
+        v.sync_gpus(&m, false);
+        v.press('5');
+        v.press('g');
+        assert!(!v.hide_guest_gpu);
+        let host = text(build(152, 42, &m, &v, "ascii"));
+        assert!(host.contains("AMD Radeon") && !host.contains("hide VM"));
+        v.press('?');
+        assert!(!text(build(152, 42, &m, &v, "ascii")).contains("toggle VM readings"));
+    }
+
     #[test]
     fn vram_ring_and_load_curves_render_in_pixel_and_text_modes() {
         let mut m = Model::demo(Duration::from_secs(1));

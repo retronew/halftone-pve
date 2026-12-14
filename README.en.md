@@ -109,7 +109,11 @@ On the Linux host, run `./halftone --gpu-info` to list models, PCI addresses, dr
 
 `lspci` supplies model names. Host-managed NVIDIA cards use [nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/). [AMD](https://docs.kernel.org/gpu/amdgpu/thermal.html) and [Intel](https://docs.kernel.org/gpu/xe/xe_gt_freq.html) use sysfs and hwmon. Intel may expose only a subset such as clock speed. AMD APU power can include the CPU. Missing values appear as `--`.
 
-Cards bound to `vfio-pci` show `PASSTHROUGH`. HALFTONE leaves drivers untouched and never connects to guests. To supply readings for these cards, pass `--gpu-feed /run/halftone/gpu.json`. Have an external collector atomically replace this regular file on the host, keyed by **host** PCI address. The reader skips symlinks, files over 64 KiB and snapshots older than 10 seconds by modification time. Metrics are optional. Supply both memory values together.
+For cards bound to `vfio-pci`, HALFTONE reads `/run/halftone/gpu.json` by default. Start with `./halftone --display fb` on the host console or use `--gpu-feed FILE` to override the path. HALFTONE leaves drivers untouched and never connects to guests.
+
+Press **g** on the GPU page to hide or restore readings and charts for all passthrough cards. The dashboard and the left panel during playback share the setting and remember it across restarts. Host GPUs and background collection are unaffected. `VFIO / GUEST` means live readings, `VFIO / HIDDEN` means hidden readings and `PASSTHROUGH` means no fresh snapshot. `--gpu-info` always reports available readings.
+
+Have an external collector atomically replace this regular file on the host, keyed by **host** PCI address. The reader skips symlinks, files over 64 KiB and snapshots older than 10 seconds by modification time. Metrics are optional. Supply both memory values together.
 
 ```json
 [{"pci":"0000:03:00.0","util_pct":42,"used_mib":1024,"total_mib":98304,"temp_c":54,"watts":176,"limit_w":600,"core_mhz":1700,"mem_mhz":14000,"fan_pct":34,"fan_rpm":1050,"enc_pct":0,"dec_pct":6}]
@@ -157,6 +161,7 @@ In Windows Terminal, open the extracted directory or `target\release` for a loca
 | d | Cycle gradient, dots and hatch in Braille or pixel mode |
 | c | Toggle guests and CPU threads locally |
 | n | Page through guest and storage lists or CPU threads or switch cards on the GPU page |
+| g | Show or hide guest GPU readings on the GPU page. Collection continues. |
 | s | Sort guests by CPU or memory |
 | Space | Freeze or resume the display while sampling continues |
 
@@ -178,7 +183,7 @@ The packer takes up to ten seconds from each of 1–24 clips, with up to 240 fra
 
 ## Testing and offline previews
 
-On Linux with `llvm-tools-preview` installed, run `sh scripts/coverage.sh`. CI measures production line coverage with the default tests and fails below the previous baseline of 3,661 / 3,845.
+On Linux with `llvm-tools-preview` installed, run `sh scripts/coverage.sh`. CI measures production line coverage with the default tests and fails below the baseline of 3,661 / 3,845.
 
 `cargo test --release --locked` covers chart interpolation, rotation and small layouts. The following command measures 2560 × 1440 software rendering without display writes.
 
@@ -198,7 +203,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## Releasing
 
-The [release workflow](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) runs on version tags such as `v0.4.0`. Update `Cargo.toml`, `Cargo.lock` and the release notes, then commit and push. Tag the matching commit using these commands with `jq` installed.
+The [release workflow](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) runs on version tags such as `v0.4.1`. Update `Cargo.toml`, `Cargo.lock` and the release notes, then commit and push. Tag the matching commit using these commands with `jq` installed.
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

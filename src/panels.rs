@@ -97,7 +97,7 @@ impl Scene {
             ..v.clone()
         };
         match v.panel {
-            GPU if !s.gpus.is_empty() => self.graphics(slot(0, h), m, s, v.panel_page, c),
+            GPU if !s.gpus.is_empty() => self.graphics(slot(0, h), m, s, &detail, c),
             1 if left >= 66 => self.compute(slot(0, h), m, s, &detail, c),
             1 => {
                 self.history(slot(0, h - 3), m, s, &detail, c);
@@ -237,12 +237,13 @@ impl Scene {
     pub(super) fn guide(&mut self, r: Area, v: &View, c: &[u32; 6]) {
         let Area { x, y, w, h } = r;
         let sep = x + w / 2;
-        let pad = (h - 15) / 3;
+        let dy = if h >= 33 { 2 } else { 1 };
+        let last_row = if v.vfio { 13 } else { 12 };
+        let pad = ((h - 15) / 3).min(h.saturating_sub(3 + last_row * dy));
         let y = y + pad;
         self.put(x, y, "CONTROLS", FG);
         self.put(sep, y, "PALETTE", FG);
         self.right(r.end(), y, THEME_NAMES[v.theme], c[0]);
-        let dy = if h >= 33 { 2 } else { 1 };
         for (i, (key, label)) in [
             if v.player {
                 (
@@ -288,10 +289,14 @@ impl Scene {
             ("? h", "Close this guide"),
             ("q", "Exit"),
             ("e", "Local animation pack"),
+            ("g", "GPU: toggle VM readings"),
         ]
         .iter()
         .enumerate()
         {
+            if *key == "g" && !v.vfio {
+                continue;
+            }
             let yy = y + 2 + i * dy;
             self.put(x, yy, key, c[0]);
             self.put(x + 8, yy, label, MUTED);

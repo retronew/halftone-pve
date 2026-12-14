@@ -113,7 +113,8 @@ fn local_snapshot_samples_linux_counters_and_marks_absent_devices() {
     for label in ["LINUX", "CPU THREADS", "NETWORK", "/ root"] {
         assert!(page.contains(label), "missing {label}");
     }
-    let page = stdout(cmd.args(["--iface", "lo", "--disk", "absent-test-disk"]));
+    let page = stdout(cmd.args(["--iface", "lo", "--disk", "absent-test-disk", "--no-gpu"]));
+    assert!(page.contains("1-4 overview") && !page.contains("hide VM"));
     assert_eq!(page.matches("No matching device").count(), 1);
     assert!(!page.contains("Waiting for counters"));
     assert!(page.contains("peak ") && page.contains("   lo"));

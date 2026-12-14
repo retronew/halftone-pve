@@ -54,6 +54,8 @@ pub fn mix(a: u32, b: u32, t: f64) -> u32 {
 #[derive(Default, Clone, PartialEq)]
 pub struct View {
     pub gpu: bool,
+    pub vfio: bool,
+    pub hide_guest_gpu: bool,
     pub screen: usize,
     pub motion: usize,
     pub rotate: bool,
@@ -74,6 +76,7 @@ impl View {
     pub fn sync_gpus(&mut self, model: &Model, disabled: bool) {
         if let Some(s) = &model.current {
             self.gpu = !disabled && !s.gpus.is_empty();
+            self.vfio = self.gpu && s.gpus.iter().any(Gpu::passthrough);
             if !self.gpu {
                 if self.screen == GPU {
                     self.screen = 0;
@@ -86,6 +89,16 @@ impl View {
     }
     fn count(&self) -> usize {
         if self.gpu { VIEWS.len() } else { GPU }
+    }
+    pub fn can_toggle_guest(&self) -> bool {
+        self.vfio && !self.help && (if self.player { self.panel } else { self.screen }) == GPU
+    }
+    fn guest_action(&self) -> &'static str {
+        if self.hide_guest_gpu {
+            "show VM"
+        } else {
+            "hide VM"
+        }
     }
     fn keys(&self) -> &'static str {
         if self.gpu { "1-5" } else { "1-4" }
@@ -111,6 +124,7 @@ impl View {
                 }
             }
             'r' => self.rotate = !self.rotate,
+            'g' if self.can_toggle_guest() => self.hide_guest_gpu = !self.hide_guest_gpu,
             'h' | '?' => self.help = !self.help,
             '↑' | '↓' if !self.player || self.help => {}
             '5' if !self.gpu => {}
@@ -836,7 +850,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
     } else if v.screen == 3 {
         ui.inventory(full, m, s, v, c);
     } else if v.screen == GPU && !s.gpus.is_empty() {
-        ui.graphics(full, m, s, v.page, c);
+        ui.graphics(full, m, s, v, c);
     } else {
         let body = footer - y - 2 - 4 * pad;
         let hi = (body * 39 + 50) / 100;
@@ -910,6 +924,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
             for (key, label) in [
                 (v.keys(), VIEWS[v.panel]),
                 ("n", if v.panel == GPU { "GPU" } else { "next" }),
+                ("g", v.guest_action()),
                 ("Up/Dn", "panel"),
                 ("<>", "clip"),
                 ("e", "back"),
@@ -921,6 +936,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
                 ("q", "quit"),
             ] {
                 if key == "r" && v.rotate
+                    || key == "g" && !v.can_toggle_guest()
                     || key == "n"
                         && !(matches!(v.panel, 1 | 3) || v.panel == GPU && s.gpus.len() > 1)
                     || key == "a" && v.motion == PRISM
@@ -965,6 +981,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
         for (key, label) in [
             (v.keys(), if v.help { "back" } else { VIEWS[v.screen] }),
             ("n", if v.screen == GPU { "GPU" } else { "next" }),
+            ("g", v.guest_action()),
             ("a", MOTIONS[v.motion]),
             ("t", "theme"),
             ("?", "keys"),
@@ -977,6 +994,7 @@ pub fn build(w: usize, h: usize, m: &Model, v: &View, backend: &str) -> Scene {
             ("c", if v.cores { "guests" } else { "cores" }),
         ] {
             if key == "r" && v.rotate
+                || key == "g" && !v.can_toggle_guest()
                 || key == "c" && (s.inv.guests.is_empty() || s.cores.is_empty())
                 || matches!(key, "s" | "c") && !matches!(v.screen, 0 | 3)
                 || key == "n" && (v.screen == 2 || v.screen == GPU && s.gpus.len() < 2)

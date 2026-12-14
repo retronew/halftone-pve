@@ -112,7 +112,11 @@ chmod +x ./halftone
 
 `lspci` 用于识别型号。宿主机驱动管理的 NVIDIA 卡通过 [nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/) 采集。[AMD](https://docs.kernel.org/gpu/amdgpu/thermal.html) 和 [Intel](https://docs.kernel.org/gpu/xe/xe_gt_freq.html) 读取 sysfs 和 hwmon。Intel 可能仅提供频率等部分指标，AMD APU 的功耗可能包含 CPU。缺失值显示为 `--`。
 
-绑定 `vfio-pci` 的显卡显示 `PASSTHROUGH`。HALFTONE 不连接虚拟机，也不改动驱动。可选参数 `--gpu-feed /run/halftone/gpu.json` 从宿主机本地文件补充直通卡数据。由外部采集器定期原子替换该文件，按**宿主机** PCI 地址匹配。仅接受 64 KiB 以内、修改时间不超过 10 秒的普通文件，不跟随文件符号链接。下例中的指标均可省略，显存用量和总量应成对提供。
+绑定 `vfio-pci` 的显卡默认从宿主机的 `/run/halftone/gpu.json` 读取指标。直接运行 `./halftone --display fb` 即可，`--gpu-feed FILE` 可指定其他路径。HALFTONE 不连接虚拟机，也不改动驱动。
+
+在 GPU 页按 **g** 隐藏或恢复所有直通卡的实时读数和图表。此设置在主看板和动画左侧共享，重启后保留。宿主机显卡和后台采集不受影响。`VFIO / GUEST` 表示已收到数据，`VFIO / HIDDEN` 表示已隐藏，`PASSTHROUGH` 表示没有新鲜数据。`--gpu-info` 始终列出当前可读的指标。
+
+由外部采集器定期原子替换该文件，按**宿主机** PCI 地址匹配。仅接受 64 KiB 以内、修改时间不超过 10 秒的普通文件，不跟随文件符号链接。下例中的指标均可省略，显存用量和总量应成对提供。
 
 ```json
 [{"pci":"0000:03:00.0","util_pct":42,"used_mib":1024,"total_mib":98304,"temp_c":54,"watts":176,"limit_w":600,"core_mhz":1700,"mem_mhz":14000,"fan_pct":34,"fan_rpm":1050,"enc_pct":0,"dec_pct":6}]
@@ -160,6 +164,7 @@ chmod +x ./halftone
 | d | 细点阵和像素模式下切换渐变、点阵、斜纹 |
 | c | 来宾列表和逻辑 CPU 视图切换，仅本机 |
 | n | 来宾、存储池和 CPU 线程各自翻到下一页，在 GPU 页切换显卡 |
+| g | 在 GPU 页显示或隐藏虚拟机显卡读数，保留后台采集 |
 | s | 按来宾 CPU 或内存使用量排序 |
 | 空格 | 冻结或恢复画面，后台继续采样 |
 
@@ -181,7 +186,7 @@ cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 cli
 
 ## 验证与离屏预览
 
-Linux 可在安装 `llvm-tools-preview` 后运行 `sh scripts/coverage.sh`。CI 按默认测试统计生产代码行覆盖率，低于上版的 3,661 / 3,845 时失败。
+Linux 可在安装 `llvm-tools-preview` 后运行 `sh scripts/coverage.sh`。CI 按默认测试统计生产代码行覆盖率，低于基线 3,661 / 3,845 时失败。
 
 `cargo test --release --locked` 运行适用于当前平台的测试，包括曲线插值、切页和小窗口降级。使用以下命令测试 2560 × 1440 的离屏绘图耗时，结果不含显卡写屏。
 
@@ -201,7 +206,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## 发布版本
 
-[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修订号` 形式的 Git 标签时运行，例如 `v0.4.0`。以下发布命令需要 jq。发布前更新 Cargo.toml、Cargo.lock 和版本说明，提交并推送代码，再在该提交上创建匹配的标签。
+[Release 工作流](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml) 只在推送 `v主版本.次版本.修订号` 形式的 Git 标签时运行，例如 `v0.4.1`。以下发布命令需要 jq。发布前更新 Cargo.toml、Cargo.lock 和版本说明，提交并推送代码，再在该提交上创建匹配的标签。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

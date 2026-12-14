@@ -109,7 +109,11 @@ Linux ホストで `./halftone --gpu-info` を実行すると、機種名、PCI 
 
 機種名は `lspci` から取得します。ホストが管理する NVIDIA カードには [nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/) を、[AMD](https://docs.kernel.org/gpu/amdgpu/thermal.html) と [Intel](https://docs.kernel.org/gpu/xe/xe_gt_freq.html) には sysfs と hwmon を使います。Intel ではクロックなど一部の値しか取得できない場合があります。AMD APU の消費電力には CPU が含まれることがあります。欠測値は `--` で示します。
 
-`vfio-pci` に割り当てたカードは `PASSTHROUGH` と表示します。HALFTONE はゲストに接続せず、ドライバーも変更しません。`--gpu-feed /run/halftone/gpu.json` でホスト上のファイルからパススルー用の値を補えます。外部の収集処理で **ホスト側** の PCI アドレスを指定し、ファイルを定期的にアトミックに置き換えてください。更新から 10 秒以内、64 KiB 以下の通常ファイルのみ読み込みます。シンボリックリンクは無視します。各指標は省略可能です。メモリの使用量と総量は一緒に指定してください。
+`vfio-pci` に割り当てたカードの指標は、既定でホストの `/run/halftone/gpu.json` から読み取ります。ホストのコンソールで `./halftone --display fb` を実行してください。`--gpu-feed FILE` で別のパスを指定できます。HALFTONE はゲストに接続せず、ドライバーも変更しません。
+
+GPU 画面で **g** を押すと、すべてのパススルーカードの測定値とグラフを表示または非表示にできます。この設定はダッシュボードと再生中の左パネルで共有され、再起動後も保持されます。ホスト側の GPU やバックグラウンドでの収集には影響しません。`VFIO / GUEST` は受信中、`VFIO / HIDDEN` は非表示、`PASSTHROUGH` は新しいデータがない状態です。`--gpu-info` は常に取得可能な値を表示します。
+
+外部の収集処理で **ホスト側** の PCI アドレスを指定し、ファイルを定期的にアトミックに置き換えてください。更新から 10 秒以内、64 KiB 以下の通常ファイルのみ読み込みます。シンボリックリンクは無視します。各指標は省略可能です。メモリの使用量と総量は一緒に指定してください。
 
 ```json
 [{"pci":"0000:03:00.0","util_pct":42,"used_mib":1024,"total_mib":98304,"temp_c":54,"watts":176,"limit_w":600,"core_mhz":1700,"mem_mhz":14000,"fan_pct":34,"fan_rpm":1050,"enc_pct":0,"dec_pct":6}]
@@ -157,6 +161,7 @@ Windows Terminal で展開先、またはビルドした `target\release` に移
 | d | 点字・ピクセルモードでグラデーション、ドット、斜線を切り替える |
 | c | ローカルのゲスト一覧と CPU スレッド表示を切り替える |
 | n | ゲスト、ストレージまたは CPU スレッドの次のページ。GPU 画面ではカードを切り替える |
+| g | GPU 画面でゲスト GPU の測定値の表示を切り替える。収集は継続 |
 | s | ゲストを CPU またはメモリ使用量で並べ替える |
 | スペース | 測定を続けながら表示を一時停止、再開する |
 
@@ -178,7 +183,7 @@ cargo run --example pack_loops --release --locked -- my-pack.loops clip1.mp4 cli
 
 ## テストとオフラインプレビュー
 
-Linux では `llvm-tools-preview` を導入し、`sh scripts/coverage.sh` を実行します。CI は標準テストで本番コードの行カバレッジを測定し、前版の 3,661 / 3,845 を下回ると失敗します。
+Linux では `llvm-tools-preview` を導入し、`sh scripts/coverage.sh` を実行します。CI は標準テストで本番コードの行カバレッジを測定し、基準値の 3,661 / 3,845 を下回ると失敗します。
 
 `cargo test --release --locked` でグラフの補間、画面切り替え、小さな画面での表示をテストします。次のコマンドは画面への書き込みを除く 2560 × 1440 の描画時間を測定します。
 
@@ -198,7 +203,7 @@ docker run --rm -v "${PWD}:/src" -w /src -e CARGO_TARGET_DIR=/tmp/build rust:1.9
 
 ## リリース
 
-[リリースワークフロー](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml)は `v0.4.0` のようなバージョンタグをプッシュすると実行されます。`Cargo.toml`、`Cargo.lock`、リリースノートを更新してコミットとプッシュを済ませ、`jq` を用意して対象コミットにタグを付けます。
+[リリースワークフロー](https://github.com/retronew/halftone-pve/blob/main/.github/workflows/release.yml)は `v0.4.1` のようなバージョンタグをプッシュすると実行されます。`Cargo.toml`、`Cargo.lock`、リリースノートを更新してコミットとプッシュを済ませ、`jq` を用意して対象コミットにタグを付けます。
 
 ~~~sh
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[0].version')

@@ -297,7 +297,9 @@ impl Probe {
                 nvidia(&csv, &mut out);
             }
         }
-        if let Some(path) = feed {
+        if let Some(path) = feed
+            && cards.iter().any(Gpu::passthrough)
+        {
             guest_feed(path, &mut out);
         }
         out
@@ -312,6 +314,9 @@ pub struct Monitor {
     latest: Cache,
 }
 impl Monitor {
+    fn feed_path(explicit: Option<PathBuf>) -> PathBuf {
+        explicit.unwrap_or_else(|| "/run/halftone/gpu.json".into())
+    }
     pub fn new(feed: Option<PathBuf>, once: bool) -> Self {
         let names = output("/usr/bin/lspci", &["-D"]).unwrap_or_default();
         let probe = Probe {
@@ -319,7 +324,8 @@ impl Monitor {
             smi: output,
             basic: false,
         };
-        Self::start(probe, &names, feed, once)
+        // Keep the path even if a collector hasn't started yet. Reopen it on each sample.
+        Self::start(probe, &names, Some(Self::feed_path(feed)), once)
     }
     fn start(mut probe: Probe, names: &str, feed: Option<PathBuf>, once: bool) -> Self {
         let cards = discover(&probe.root, names);
@@ -642,6 +648,28 @@ mod tests {
             None
         };
         assert_eq!(probe.sample(&cards, None)[0].metrics, GpuMetrics::default());
+    }
+
+    #[test]
+    fn automatic_feed_is_overridden_and_handles_collector_restarts() {
+        assert_eq!(
+            Monitor::feed_path(None),
+            Path::new("/run/halftone/gpu.json")
+        );
+        let t = Tree::new();
+        t.add("0000:05:00.0", "0x10de", "vfio-pci", &[]);
+        let cards = discover(&t.0, NAMES);
+        let path = t.0.join("custom.json");
+        let file = Monitor::feed_path(Some(path.clone()));
+        let sample = || t.probe().sample(&cards, Some(&file)).remove(0);
+        assert!(!sample().guest);
+        for percent in [0, 88] {
+            let data = serde_json::json!([{"pci":"0000:05:00.0","util_pct":percent}]);
+            fs::write(&path, data.to_string()).unwrap();
+            assert_eq!(sample().metrics.load, Some(percent as f64));
+            fs::remove_file(&path).unwrap();
+            assert!(!sample().guest);
+        }
     }
 
     #[test]

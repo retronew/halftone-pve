@@ -44,9 +44,9 @@ fn usage(a: &[u64; 8], b: &[u64; 8]) -> Option<(f64, f64, f64)> {
     let total = busy + idle + wait;
     (total > 0.).then(|| (busy / total, system / total, wait / total))
 }
-fn sensors() -> Vec<PathBuf> {
+fn sensors(class: &Path) -> Vec<PathBuf> {
     let mut v = vec![];
-    for d in fs::read_dir("/sys/class/hwmon")
+    for d in fs::read_dir(class.join("hwmon"))
         .into_iter()
         .flatten()
         .flatten()
@@ -65,7 +65,7 @@ fn sensors() -> Vec<PathBuf> {
             }
         }
     }
-    for d in fs::read_dir("/sys/class/thermal")
+    for d in fs::read_dir(class.join("thermal"))
         .into_iter()
         .flatten()
         .flatten()
@@ -275,7 +275,7 @@ impl Local {
             cache,
             ifaces: args.iface.clone(),
             drives: args.disk.clone(),
-            sensors: sensors(),
+            sensors: sensors(Path::new("/sys/class")),
             last: Instant::now(),
             cpu: Cpu::new(),
             net: Meters::new(),
@@ -367,6 +367,44 @@ impl Local {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cpu_sensor_discovery_excludes_gpu_and_unrelated_thermal_zones() {
+        let dir = std::env::temp_dir().join(format!(
+            "halftone-sensors-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        for (device, name) in [
+            ("hwmon0", "amdgpu"),
+            ("hwmon1", "k10temp"),
+            ("hwmon2", "nvidia"),
+        ] {
+            let hw = dir.join("hwmon").join(device);
+            fs::create_dir_all(&hw).unwrap();
+            fs::write(hw.join("name"), name).unwrap();
+            fs::write(hw.join("temp1_input"), "42000").unwrap();
+            fs::write(hw.join("temp1_max"), "95000").unwrap();
+        }
+        for (zone, kind) in [("zone0", "gpu-thermal"), ("zone1", "x86_pkg_temp")] {
+            let path = dir.join("thermal").join(zone);
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("type"), kind).unwrap();
+            fs::write(path.join("temp"), "50000").unwrap();
+        }
+        assert_eq!(
+            sensors(&dir),
+            [
+                dir.join("hwmon/hwmon1/temp1_input"),
+                dir.join("thermal/zone1/temp")
+            ]
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn samples_use_cached_inventory_and_keep_missing_devices_unknown() {
         // Use Linux counters but supply the cache directly. Never spawn pvesh in tests.

@@ -48,6 +48,10 @@ impl Preferences {
                 rotate: data["rotate"].as_bool()?,
                 mem_sort: data["sort_by_memory"].as_bool()?,
                 cores: data["cores"].as_bool()?,
+                hide_guest_gpu: data
+                    .get("hide_guest_gpu")
+                    .unwrap_or(&Value::Bool(false))
+                    .as_bool()?,
                 ..Default::default()
             },
         })
@@ -55,7 +59,7 @@ impl Preferences {
 
     fn encode(&self) -> Value {
         let v = &self.view;
-        json!({
+        let mut data = json!({
             "version": 1,
             "theme": ui::THEME_NAMES[v.theme],
             "mode": ui::MODES[v.mode],
@@ -66,7 +70,12 @@ impl Preferences {
             "fps": self.fps,
             "sort_by_memory": v.mem_sort,
             "cores": v.cores,
-        })
+        });
+        // Keep existing v1 settings byte-compatible when readings are visible.
+        if v.hide_guest_gpu {
+            data["hide_guest_gpu"] = Value::Bool(true);
+        }
+        data
     }
 
     fn apply(&mut self, args: &Args) {
@@ -133,10 +142,13 @@ fn read(path: &Path) -> Result<Option<Preferences>> {
     );
     let mut bytes = Vec::new();
     fs::File::open(path)?.take(16385).read_to_end(&mut bytes)?;
-    let data: Value = serde_json::from_slice(&bytes)
+    let mut data: Value = serde_json::from_slice(&bytes)
         .ok()
         .context("invalid JSON")?;
     let prefs = Preferences::decode(&data).context("unsupported or invalid settings")?;
+    if data["hide_guest_gpu"] == false {
+        data.as_object_mut().unwrap().remove("hide_guest_gpu");
+    }
     ensure!(prefs.encode() == data, "unexpected settings fields");
     Ok(Some(prefs))
 }
@@ -321,6 +333,7 @@ mod tests {
             ("rotate_seconds", json!(3601)),
             ("theme", json!("unknown")),
             ("rotate", json!("yes")),
+            ("hide_guest_gpu", json!("no")),
             ("view", json!(null)),
         ] {
             let mut data = Preferences::defaults(false).encode();
@@ -344,6 +357,17 @@ mod tests {
         let (mut prefs, mut store) = Store::load(&args, false);
         prefs.view.theme = 2;
         store.save(&prefs);
+        let previous = prefs.encode();
+        assert!(previous.get("hide_guest_gpu").is_none());
+        assert!(!read(&path).unwrap().unwrap().view.hide_guest_gpu);
+        prefs.view.hide_guest_gpu = true;
+        store.save(&prefs);
+        assert!(read(&path).unwrap().unwrap().view.hide_guest_gpu);
+        let mut explicit = previous.clone();
+        explicit["hide_guest_gpu"] = json!(false);
+        fs::write(&path, explicit.to_string()).unwrap();
+        assert!(!read(&path).unwrap().unwrap().view.hide_guest_gpu);
+        prefs.view.hide_guest_gpu = false;
         prefs.view.theme = 3;
         store.save(&prefs);
         assert!(store.warning.is_none());
